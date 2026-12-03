@@ -1,0 +1,9 @@
+Northwind Retail sources its coffee from two suppliers. Andes Beans Ltd, based in
+Medellín, Colombia, supplies arabica beans under a three-year contract signed in
+March 2024. The contract sets a minimum order of 20 tonnes per quarter and a fixed
+price of 4.10 USD per kilogram. Kilimanjaro Growers Cooperative, based in Moshi,
+Tanzania, supplies robusta beans on a spot basis, without a long-term contract.
+
+Both suppliers ship to Northwind's central warehouse in Rotterdam. Andes Beans Ltd
+holds Fairtrade and Rainforest Alliance certifications. Kilimanjaro Growers
+Cooperative holds an organic certification issued by Ecocert in 2023.

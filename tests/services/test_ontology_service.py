@@ -86,6 +86,25 @@ async def test_list_ontologies(client: PerseusClient, mock_aiohttp_session_insta
     assert result[1].name == "test2.ttl"
 
 @pytest.mark.asyncio
+async def test_find_ontologies_by_generation_job(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 200
+    response.json.return_value = {"ontologies": [
+        {"id": "onto1", "name": "gen.ttl", "status": "uploaded", "createdAt": "2023-01-01T00:00:00Z", "generationJobId": "job1"}
+    ]}
+
+    result = await client.ontology.find_ontologies_async(generation_job_ids=["job1"])
+
+    assert result[0].generation_job_id == "job1"
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        f"{client.api_host}/api/v0/ontology/find",
+        json={"generationJobIds": ["job1"]},
+    )
+
+@pytest.mark.asyncio
 async def test_delete_ontology(client: PerseusClient, mock_aiohttp_session_instance):
     """
     Test deleting an ontology.
@@ -108,3 +127,36 @@ async def test_upload_ontology_not_found(client: PerseusClient):
     """
     with pytest.raises(PerseusException):
         await client.ontology.upload_ontology_async("non_existent_ontology.ttl")
+
+
+@pytest.mark.asyncio
+async def test_download_ontology(client: PerseusClient, tmp_path, mock_aiohttp_session_instance):
+    ontology_id = "onto1"
+    output_path = str(tmp_path / "out" / "onto.ttl")
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 200
+    response.json.return_value = {"presignedUrl": "https://s3.test/onto.ttl"}
+
+    with patch.object(
+        client.ontology, "_download_file_async", new_callable=AsyncMock
+    ) as mock_download:
+        result = await client.ontology.download_ontology_async(ontology_id, output_path)
+
+    assert result == output_path
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "GET", f"{client.api_host}/api/v0/ontology/{ontology_id}/download"
+    )
+    args = mock_download.call_args.args
+    assert args[1:] == ("https://s3.test/onto.ttl", output_path)
+
+
+@pytest.mark.asyncio
+async def test_download_ontology_default_path(client: PerseusClient, mock_aiohttp_session_instance):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 200
+    response.json.return_value = {"presignedUrl": "https://s3.test/onto.ttl"}
+
+    with patch.object(client.ontology, "_download_file_async", new_callable=AsyncMock):
+        result = await client.ontology.download_ontology_async("onto1")
+
+    assert result == "onto1.ttl"

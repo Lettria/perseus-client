@@ -5,7 +5,14 @@ import tempfile
 import os
 from typing import Dict, Optional, Any, List, Union, Literal, overload
 
-from ..models import KnowledgeGraph, FileStatus, JobStatus, OntologyStatus
+from ..models import (
+    KnowledgeGraph,
+    FileStatus,
+    JobStatus,
+    OntologyStatus,
+    GeneratedOntology,
+    OntologyGenerationJob,
+)
 
 # Sentinel to distinguish between "not provided" and "explicitly None"
 _NOT_PROVIDED = object()
@@ -363,6 +370,162 @@ class BuildService:
 
         logger.info("All files processed.")
         return results
+
+    def generate_ontology(
+        self,
+        file_paths: List[str],
+        usecase: str,
+        languages: List[str],
+        refresh_ontology: bool = False,
+        ontology_name: Optional[str] = None,
+        project_id: Optional[str] = None,
+        max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Synchronously generates an ontology from one or more files.
+        See `generate_ontology_async` for the arguments.
+        """
+        return self._job._loop.run_until_complete(
+            self.generate_ontology_async(
+                file_paths,
+                usecase,
+                languages,
+                refresh_ontology,
+                ontology_name,
+                project_id,
+                max_concurrency,
+                timeout,
+            )
+        )
+
+    async def _find_reusable_generation_async(
+        self, file_ids: List[str], usecase: str, languages: List[str]
+    ) -> Optional[OntologyGenerationJob]:
+        """
+        The latest generation on the same files, usecase and languages that is
+        still running or succeeded and whose ontology still exists, if any.
+        """
+        jobs = [
+            job
+            for job in await self._job.find_ontology_generation_jobs_async(
+                file_ids, usecase, languages
+            )
+            if not job.stopped and job.status != JobStatus.FAILED
+        ]
+        if not jobs:
+            return None
+        ontologies = await self._ontology.find_ontologies_async(
+            generation_job_ids=[job.id for job in jobs]
+        )
+        by_job = {
+            ontology.generation_job_id: ontology
+            for ontology in ontologies
+            if ontology.status != OntologyStatus.FAILED
+        }
+        for job in jobs:
+            if job.id in by_job:
+                return OntologyGenerationJob(job=job, ontology_id=by_job[job.id].id)
+        return None
+
+    async def generate_ontology_async(
+        self,
+        file_paths: List[str],
+        usecase: str,
+        languages: List[str],
+        refresh_ontology: bool = False,
+        ontology_name: Optional[str] = None,
+        project_id: Optional[str] = None,
+        max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Uploads the files, runs an ontology generation job on all of them and
+        returns the generated ontology.
+        Args:
+            file_paths: The files to generate the ontology from. They are used together
+                to produce a single ontology.
+            usecase: A description of what the ontology will be used for. It guides
+                which concepts and relations the ontology covers.
+            languages: Language codes of the ontology labels, e.g. ["en", "fr"].
+            refresh_ontology: Whether to force a new generation job. By default, the
+                latest generation run on the same files, usecase and languages is
+                reused (waited for when still running), unless it failed, was stopped
+                or its ontology was deleted. The generation uses an LLM, so a new job
+                can give a different ontology.
+            ontology_name: Name of the generated ontology. The API picks one if omitted.
+                Ignored when an earlier generation is reused.
+            project_id: The project to assign the job to.
+            max_concurrency: The maximum number of files uploaded at the same time.
+                Must be at least 1.
+            timeout: Wall-clock limit in seconds for the generation job.
+        Returns:
+            The generated ontology, with its TTL content.
+        """
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency must be at least 1.")
+        if not file_paths:
+            raise ValueError("At least one file is required to generate an ontology.")
+
+        semaphore = asyncio.Semaphore(max_concurrency)
+
+        async def upload(path: str) -> str:
+            async with semaphore:
+                created_file = await self._file.upload_file_async(path)
+                if created_file.status == FileStatus.PENDING:
+                    await self._file.wait_for_file_upload_async(created_file.id)
+                return created_file.id
+
+        logger.debug(f"Uploading {len(file_paths)} file(s) for ontology generation...")
+        file_ids = list(await asyncio.gather(*(upload(path) for path in file_paths)))
+
+        submitted = (
+            None
+            if refresh_ontology
+            else await self._find_reusable_generation_async(
+                file_ids, usecase, languages
+            )
+        )
+        if submitted:
+            logger.info(
+                f"Reusing ontology generation job {submitted.job.id} "
+                f"(ontology {submitted.ontology_id}); pass refresh_ontology=True "
+                "to generate a new one."
+            )
+            if project_id:
+                await self._job.update_job_project_async(submitted.job.id, project_id)
+        else:
+            submitted = await self._job.submit_ontology_generation_job_async(
+                file_ids=file_ids,
+                usecase=usecase,
+                languages=languages,
+                ontology_name=ontology_name,
+                project_id=project_id,
+            )
+        await self._job.run_job_async(job_id=submitted.job.id, timeout=timeout)
+
+        # The worker marks the ontology as uploaded once its content is stored.
+        ontology = await self._ontology.wait_for_ontology_upload_async(
+            submitted.ontology_id
+        )
+
+        output_dir = tempfile.mkdtemp(prefix="perseus-client-")
+        try:
+            output_path = await self._ontology.download_ontology_async(
+                ontology.id, os.path.join(output_dir, f"{ontology.id}.ttl")
+            )
+            with open(output_path, "r", encoding="utf-8") as f:
+                ttl_content = f.read()
+        finally:
+            shutil.rmtree(output_dir, ignore_errors=True)
+
+        logger.info(f"Ontology {ontology.name} generated successfully.")
+        return GeneratedOntology(
+            id=ontology.id,
+            name=ontology.name,
+            job_id=submitted.job.id,
+            ttl_content=ttl_content,
+        )
 
     async def interlink_async(
         self,

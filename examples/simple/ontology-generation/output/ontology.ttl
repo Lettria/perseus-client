@@ -1,0 +1,524 @@
+@prefix ont: <http://example.org/ontology#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+#################################################################
+#    Ontology Metadata & Annotation Properties
+#################################################################
+
+<http://example.org/ontology> a owl:Ontology ;
+    rdfs:comment "Ontology for the use case: Track the suppliers, contracts, certifications and products of a retail company's coffee category."@en ;
+    owl:versionInfo "1.0.0-refactored" .
+
+#################################################################
+#    Classes
+#################################################################
+
+ont:AbstractEntity a owl:Class ;
+    rdfs:label "Abstract Entity"@en ;
+    rdfs:comment "Non-material entities existing conceptually, informationally, or socially, without physical form."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:Agent ,
+        ont:Material ,
+        ont:Process ,
+        ont:Quality ,
+        ont:SpatialRegion ,
+        ont:TemporalRegion .
+
+ont:Agent a owl:Class ;
+    rdfs:label "Agent"@en ;
+    rdfs:comment "Entities capable of intentional action and decision-making, including persons and organizations."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:AbstractEntity ,
+        ont:Material ,
+        ont:Process ,
+        ont:Quality ,
+        ont:SpatialRegion ,
+        ont:TemporalRegion .
+
+ont:AgriculturalProduct a owl:Class ;
+    rdfs:label "Agricultural Product"@en ;
+    rdfs:comment "A cultivated crop, raw harvest, or processed food commodity derived from agricultural production."@en ;
+    rdfs:subClassOf ont:PhysicalObject ;
+    owl:disjointWith ont:Facility .
+
+ont:Amount a owl:Class ;
+    rdfs:label "Amount"@en ;
+    rdfs:comment "A quantified financial value or monetary limit."@en ;
+    rdfs:subClassOf ont:Quantity ;
+    owl:disjointWith ont:PackageSize .
+
+ont:ArabicaBean a owl:Class ;
+    rdfs:label "Arabica Bean"@en ;
+    rdfs:comment "A species of coffee bean known for its smooth flavor, acidity, and aromatic qualities."@en ;
+    rdfs:subClassOf ont:CoffeeBean ;
+    owl:disjointWith ont:RobustaBean .
+
+ont:Assignment a owl:Class ;
+    rdfs:label "Assignment"@en ;
+    rdfs:comment "An act or process of allocating a position, task, or responsibility."@en ;
+    rdfs:subClassOf ont:Process .
+
+ont:Certification a owl:Class ;
+    rdfs:label "Certification"@en ;
+    rdfs:comment "A formal credential or document verifying that an entity, process, or good conforms to specific quality, environmental, ethical, or agricultural standards."@en ;
+    rdfs:subClassOf ont:LegalInstrument ;
+    owl:disjointWith ont:Contract .
+
+ont:CertificationBody a owl:Class ;
+    rdfs:label "Certification Body"@en ;
+    rdfs:comment "An independent accredited organization authorized to assess, audit, and issue compliance certificates."@en ;
+    rdfs:subClassOf ont:Organization ;
+    owl:disjointWith ont:CommercialEnterprise .
+
+ont:City a owl:Class ;
+    rdfs:label "City"@en ;
+    rdfs:comment "A bounded urban municipal area serving as a geographic location for facilities or commercial operations."@en ;
+    rdfs:subClassOf ont:GeopoliticalEntity ;
+    owl:disjointWith ont:Country .
+
+ont:Coffee a owl:Class ;
+    rdfs:label "Coffee"@en ;
+    rdfs:comment "The general commodity and plant produce encompassing various species and processed forms of coffee."@en ;
+    rdfs:subClassOf ont:AgriculturalProduct .
+
+ont:CoffeeBean a owl:Class ;
+    rdfs:label "Coffee Bean"@en ;
+    rdfs:comment "A seed of the coffee plant processed for brewing beverages."@en ;
+    rdfs:subClassOf ont:CoffeeProduct .
+
+ont:CoffeeCategory a owl:Class ;
+    rdfs:label "Coffee Category"@en ;
+    rdfs:comment "A retail merchandise classification grouping coffee products for procurement, marketing, and management."@en ;
+    rdfs:subClassOf ont:ConceptualFramework .
+
+ont:CoffeeProduct a owl:Class ;
+    rdfs:label "Coffee Product"@en ;
+    rdfs:comment "A packaged coffee item prepared and offered for consumer sale."@en ,
+        "A specific packaged or raw variety of coffee beans or derived items marketed and traded within a supply chain."@en ;
+    rdfs:subClassOf ont:Coffee ,
+        ont:ConsumableGood .
+
+ont:CoffeeSupplier a owl:Class ;
+    rdfs:label "Coffee Supplier"@en ;
+    rdfs:comment "An agricultural cooperative, producer, or commercial entity engaged in the production and wholesale provision of coffee."@en ;
+    rdfs:subClassOf ont:CommercialEnterprise ;
+    owl:disjointWith ont:RetailCompany .
+
+ont:CommercialEnterprise a owl:Class ;
+    rdfs:label "Commercial Enterprise"@en ;
+    skos:altLabel "Company"@en ;
+    rdfs:comment "An organization engaged in commercial, industrial, or professional business activities."@en ;
+    rdfs:subClassOf ont:Organization ;
+    owl:disjointWith ont:CertificationBody .
+
+ont:ConceptualFramework a owl:Class ;
+    rdfs:label "Conceptual Framework"@en ;
+    rdfs:comment "An analytical structure or classification scheme of ideas and designations."@en ;
+    rdfs:subClassOf ont:AbstractEntity ;
+    owl:disjointWith ont:LegalInstrument ,
+        ont:Role .
+
+ont:ConsumableGood a owl:Class ;
+    rdfs:label "Consumable Good"@en ;
+    rdfs:comment "A physical commodity intended to be consumed or used up."@en ;
+    rdfs:subClassOf ont:PhysicalObject .
+
+ont:Contract a owl:Class ;
+    rdfs:label "Contract"@en ;
+    rdfs:comment "A legally binding agreement between parties concerning mutual obligations or exchange of goods and services."@en ;
+    rdfs:subClassOf ont:LegalInstrument ;
+    owl:disjointWith ont:Certification .
+
+ont:Country a owl:Class ;
+    rdfs:label "Country"@en ;
+    rdfs:comment "A sovereign geographical territory and nation-state."@en ;
+    rdfs:subClassOf ont:GeopoliticalEntity ;
+    owl:disjointWith ont:City .
+
+ont:Facility a owl:Class ;
+    rdfs:label "Facility"@en ;
+    rdfs:comment "A physical structure or built environment designed to serve a particular function or activity."@en ;
+    rdfs:subClassOf ont:PhysicalObject ;
+    owl:disjointWith ont:AgriculturalProduct .
+
+ont:GeopoliticalEntity a owl:Class ;
+    rdfs:label "Geopolitical Entity"@en ;
+    rdfs:comment "A geographically defined territory associated with an administrative or sovereign governing jurisdiction."@en ;
+    rdfs:subClassOf ont:SpatialRegion .
+
+ont:LegalInstrument a owl:Class ;
+    rdfs:label "Legal Instrument"@en ;
+    rdfs:comment "A formal written document having legal standing, rights, or binding commitments."@en ,
+        "A formal written document or agreement creating legally binding rights, duties, or authorizations."@en ;
+    rdfs:subClassOf ont:AbstractEntity ;
+    owl:disjointWith ont:ConceptualFramework ,
+        ont:Quantification ,
+        ont:Role .
+
+ont:ManagementAssignment a owl:Class ;
+    rdfs:label "Management Assignment"@en ;
+    rdfs:comment "An administrative allocation of responsibility designating an individual to oversee a specific business domain or product category."@en ;
+    rdfs:subClassOf ont:Assignment .
+
+ont:Material a owl:Class ;
+    rdfs:label "Material"@en ;
+    rdfs:comment "Physical things with clear boundaries and material substance, including objects, artifacts, and natural entities."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:AbstractEntity ,
+        ont:Agent ,
+        ont:Process ,
+        ont:Quality ,
+        ont:SpatialRegion ,
+        ont:TemporalRegion .
+
+ont:MinimumOrderQuantity a owl:Class ;
+    rdfs:label "Minimum Order Quantity"@en ;
+    rdfs:comment "The lowest set threshold of volume or weight that a customer must purchase under agreed transaction terms."@en ;
+    rdfs:subClassOf ont:Quantification ;
+    owl:disjointWith ont:UnitPrice .
+
+ont:Organization a owl:Class ;
+    rdfs:label "Organization"@en ;
+    rdfs:comment "A structured group of people working together toward a common goal or enterprise."@en ,
+        "A structured group of people working together toward common goals or operational mandates."@en ;
+    rdfs:subClassOf ont:Agent ;
+    owl:disjointWith ont:Person .
+
+ont:PackageSize a owl:Class ;
+    rdfs:label "Package Size"@en ;
+    rdfs:comment "A specific quantity, volume, or weight specification in which a commercial product is packaged and distributed."@en ;
+    rdfs:subClassOf ont:Quantity ;
+    owl:disjointWith ont:Amount .
+
+ont:Person a owl:Class ;
+    rdfs:label "Person"@en ;
+    rdfs:comment "An individual human being, particularly an employee or business professional."@en ;
+    rdfs:subClassOf ont:Agent ;
+    owl:disjointWith ont:Organization .
+
+ont:PhysicalObject a owl:Class ;
+    rdfs:label "Physical Object"@en ;
+    rdfs:comment "A discrete tangible item with physical substance and spatial boundaries."@en ,
+        "A tangible item with material substance and clear physical boundaries."@en ;
+    rdfs:subClassOf ont:Material .
+
+ont:Process a owl:Class ;
+    rdfs:label "Process"@en ;
+    rdfs:comment "Occurrences that unfold over time, including events, activities, and transformations."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:AbstractEntity ,
+        ont:Agent ,
+        ont:Material ,
+        ont:Quality ,
+        ont:SpatialRegion ,
+        ont:TemporalRegion .
+
+ont:Quality a owl:Class ;
+    rdfs:label "Quality"@en ;
+    rdfs:comment "Properties, attributes, or characteristics that describe other entities."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:AbstractEntity ,
+        ont:Agent ,
+        ont:Material ,
+        ont:Process ,
+        ont:SpatialRegion ,
+        ont:TemporalRegion .
+
+ont:Quantification a owl:Class ;
+    rdfs:label "Quantification"@en ;
+    rdfs:comment "An abstract numerical expression, requirement, or measurement standard characterizing a transaction or asset."@en ;
+    rdfs:subClassOf ont:AbstractEntity ;
+    owl:disjointWith ont:LegalInstrument .
+
+ont:Quantity a owl:Class ;
+    rdfs:label "Quantity"@en ;
+    rdfs:comment "A property that exists as a magnitude, extent, or numerical measure."@en ;
+    rdfs:subClassOf ont:Quality .
+
+ont:RetailCompany a owl:Class ;
+    rdfs:label "Retail Company"@en ;
+    rdfs:comment "A commercial business enterprise engaged in selling goods directly to consumers."@en ,
+        "A commercial business organization that procures goods in bulk to sell directly to consumers."@en ;
+    rdfs:subClassOf ont:CommercialEnterprise ;
+    owl:disjointWith ont:CoffeeSupplier .
+
+ont:RobustaBean a owl:Class ;
+    rdfs:label "Robusta Bean"@en ;
+    rdfs:comment "A species of coffee bean characterized by a strong, bold flavor, higher caffeine content, and distinct bitterness."@en ;
+    rdfs:subClassOf ont:CoffeeBean ;
+    owl:disjointWith ont:ArabicaBean .
+
+ont:Role a owl:Class ;
+    rdfs:label "Role"@en ;
+    rdfs:comment "A designated functional title, capacity, or position held within an organization."@en ;
+    rdfs:subClassOf ont:AbstractEntity ;
+    owl:disjointWith ont:ConceptualFramework ,
+        ont:LegalInstrument .
+
+ont:SpatialRegion a owl:Class ;
+    rdfs:label "Spatial Region"@en ;
+    rdfs:comment "Places, locations, and spatial extents in physical or conceptual space."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:AbstractEntity ,
+        ont:Agent ,
+        ont:Material ,
+        ont:Process ,
+        ont:Quality ,
+        ont:TemporalRegion .
+
+ont:Supplier a owl:Class ;
+    rdfs:label "Supplier"@en ;
+    rdfs:comment "An independent enterprise, cooperative, or producer providing raw materials or packaged goods to a business."@en ;
+    rdfs:subClassOf ont:Organization .
+
+ont:SupplyContract a owl:Class ;
+    rdfs:label "Supply Contract"@en ;
+    skos:altLabel "Supplier Contract"@en ;
+    rdfs:comment "A legally binding commercial agreement establishing obligations, pricing, volumes, and terms for the delivery of goods."@en ;
+    rdfs:subClassOf ont:Contract ,
+        ont:LegalInstrument .
+
+ont:TemporalRegion a owl:Class ;
+    rdfs:label "Temporal Region"@en ;
+    rdfs:comment "Time intervals, periods, and temporal extents."@en ;
+    rdfs:subClassOf owl:Thing ;
+    owl:disjointWith ont:AbstractEntity ,
+        ont:Agent ,
+        ont:Material ,
+        ont:Process ,
+        ont:Quality ,
+        ont:SpatialRegion .
+
+ont:UnitPrice a owl:Class ;
+    rdfs:label "Unit Price"@en ;
+    rdfs:comment "The specific agreed financial cost charged per standardized measurement unit of a commodity or good."@en ;
+    rdfs:subClassOf ont:Quantification ;
+    owl:disjointWith ont:MinimumOrderQuantity .
+
+ont:Warehouse a owl:Class ;
+    rdfs:label "Warehouse"@en ;
+    rdfs:comment "A dedicated commercial building or storage facility used for the receipt, inventory management, and staging of goods."@en ;
+    rdfs:subClassOf ont:Facility .
+
+#################################################################
+#    Object Properties
+#################################################################
+
+ont:approvesContractType a owl:ObjectProperty ;
+    rdfs:label "approves contract type"@en ;
+    rdfs:comment "Designates the formal authority to endorse and execute agreements belonging to a specific contractual classification."@en ;
+    rdfs:domain ont:Person ;
+    rdfs:range ont:SupplyContract .
+
+ont:containsIngredient a owl:ObjectProperty ;
+    rdfs:label "contains ingredient"@en ;
+    rdfs:comment "Specifies a component raw material or ingredient present within a product."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range ont:CoffeeBean .
+
+ont:governsProduct a owl:ObjectProperty ;
+    rdfs:label "governs product"@en ;
+    rdfs:comment "Specifies the particular product or commodity regulated and provisioned under a formal agreement."@en ;
+    rdfs:domain ont:SupplyContract ;
+    rdfs:range ont:CoffeeProduct .
+
+ont:hasApprovalThreshold a owl:FunctionalProperty, owl:ObjectProperty ;
+    rdfs:label "has approval threshold"@en ;
+    rdfs:comment "Associates a decision-making entity with the maximum financial limit authorized for formal approvals."@en ;
+    rdfs:domain ont:Person ;
+    rdfs:range ont:Amount .
+
+ont:hasAssignee a owl:FunctionalProperty, owl:ObjectProperty ;
+    rdfs:label "has assignee"@en ;
+    rdfs:comment "Identifies the designated individual allocated to fulfill a specific operational responsibility or assignment."@en ;
+    rdfs:domain ont:ManagementAssignment ;
+    rdfs:range ont:Person .
+
+ont:hasFixedPrice a owl:FunctionalProperty, owl:ObjectProperty ;
+    rdfs:label "has fixed price"@en ;
+    rdfs:comment "Specifies the pre-determined unit cost arrangement established in an agreement."@en ;
+    rdfs:domain ont:SupplyContract ;
+    rdfs:range ont:UnitPrice .
+
+ont:hasMinimumOrder a owl:FunctionalProperty, owl:ObjectProperty ;
+    rdfs:label "has minimum order"@en ;
+    rdfs:comment "Identifies the required threshold volume parameter defined for fulfillment."@en ;
+    rdfs:domain ont:SupplyContract ;
+    rdfs:range ont:MinimumOrderQuantity .
+
+ont:hasPackageSize a owl:ObjectProperty ;
+    rdfs:label "has package size"@en ;
+    rdfs:comment "Associates a product with an available volumetric or weight configuration in which it is packaged."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range ont:PackageSize .
+
+ont:hasRole a owl:ObjectProperty ;
+    rdfs:label "has role"@en ;
+    rdfs:comment "Specifies the official function, job title, or operational role associated with an assignment or person."@en ;
+    rdfs:domain ont:ManagementAssignment ;
+    rdfs:range ont:Role .
+
+ont:holdsCertification a owl:ObjectProperty ;
+    rdfs:label "holds certification"@en ;
+    rdfs:comment "Indicates the possession of a valid official credential or standard compliance award."@en ;
+    rdfs:domain ont:CoffeeSupplier ;
+    rdfs:range ont:Certification .
+
+ont:isInCategory a owl:ObjectProperty ;
+    rdfs:label "is in category"@en ;
+    rdfs:comment "Classifies a product within a broader retail or operational grouping."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range ont:CoffeeCategory .
+
+ont:isIssuedBy a owl:AsymmetricProperty, owl:FunctionalProperty, owl:IrreflexiveProperty, owl:ObjectProperty ;
+    rdfs:label "is issued by"@en ;
+    rdfs:comment "Identifies the auditing organization or authority responsible for granting a formal credential."@en ;
+    rdfs:domain ont:Certification ;
+    rdfs:range ont:CertificationBody .
+
+ont:isLocatedIn a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:label "is located in"@en ;
+    rdfs:comment "Denotes geographical placement, physical presence, or administrative jurisdiction within an area or territory."@en ;
+    rdfs:domain owl:Thing ;
+    rdfs:range ont:GeopoliticalEntity .
+
+ont:isPartyTo a owl:ObjectProperty ;
+    rdfs:label "is party to"@en ;
+    rdfs:comment "Indicates active contractual participation, legal obligation, and inclusion in a formalized pact."@en ;
+    rdfs:domain ont:CommercialEnterprise ;
+    rdfs:range ont:SupplyContract .
+
+ont:isSuppliedBy a owl:ObjectProperty ;
+    rdfs:label "is supplied by"@en ;
+    rdfs:comment "Identifies the sourcing vendor, grower cooperative, or producer responsible for supplying a product or material."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range ont:Supplier .
+
+ont:managesCategory a owl:ObjectProperty ;
+    rdfs:label "manages category"@en ;
+    rdfs:comment "Designates oversight and operational administration of a defined product grouping."@en ;
+    rdfs:domain ont:ManagementAssignment ;
+    rdfs:range ont:CoffeeCategory .
+
+ont:operates a owl:AsymmetricProperty, owl:IrreflexiveProperty, owl:ObjectProperty ;
+    rdfs:label "operates"@en ;
+    rdfs:comment "Denotes functional management, active running, and administrative control over a facility or asset."@en ;
+    rdfs:domain ont:CommercialEnterprise ;
+    rdfs:range ont:Facility .
+
+ont:sellsProduct a owl:ObjectProperty ;
+    rdfs:label "sells product"@en ;
+    rdfs:comment "Represents the commercial offering and distribution of an item to customers."@en ;
+    rdfs:domain ont:RetailCompany ;
+    rdfs:range ont:CoffeeProduct .
+
+ont:shipsTo a owl:AsymmetricProperty, owl:IrreflexiveProperty, owl:ObjectProperty ;
+    rdfs:label "ships to"@en ;
+    rdfs:comment "Represents the logistical routing and transportation path of freight from an origin to a destination facility."@en ;
+    rdfs:domain ont:CoffeeSupplier ;
+    rdfs:range ont:Warehouse .
+
+ont:sourcesFrom a owl:AsymmetricProperty, owl:IrreflexiveProperty, owl:ObjectProperty ;
+    rdfs:label "sources from"@en ;
+    rdfs:comment "Represents the procurement relationship of obtaining raw materials, stock, or finished inventory from an external provider."@en ;
+    rdfs:domain ont:RetailCompany ;
+    rdfs:range ont:CoffeeSupplier .
+
+ont:supplies a owl:AsymmetricProperty, owl:IrreflexiveProperty, owl:ObjectProperty ;
+    rdfs:label "supplies"@en ;
+    rdfs:comment "Represents the commercial act of yielding, distributing, and making available a specific commodity or inventory item."@en ;
+    rdfs:domain ont:CoffeeSupplier ;
+    rdfs:range ont:CoffeeProduct .
+
+#################################################################
+#    Datatype Properties
+#################################################################
+
+ont:hasArabicaPercentage a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has arabica percentage"@en ;
+    rdfs:comment "The proportional content of Arabica coffee beans contained in a blend, expressed as a percentage."@en ;
+    rdfs:subPropertyOf ont:hasBeanPercentage ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range xsd:decimal .
+
+ont:hasBeanPercentage a owl:DatatypeProperty ;
+    rdfs:label "has bean percentage"@en ;
+    rdfs:comment "The proportion of a specific coffee bean variety within a product's formulation, expressed as a percentage."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range xsd:decimal .
+
+ont:hasCertificationStatus a owl:DatatypeProperty ;
+    rdfs:label "has certification status"@en ;
+    rdfs:comment "The official compliance or accreditation designation indicating conformity with quality, agricultural, or sustainability standards."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range xsd:token .
+
+ont:hasCurrency a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has currency"@en ;
+    rdfs:comment "The monetary denomination in which a financial figure is quoted."@en ,
+        "The monetary standard or currency denomination associated with a financial quantity."@en ;
+    rdfs:domain ont:Amount ,
+        ont:UnitPrice ;
+    rdfs:range xsd:token .
+
+ont:hasDuration a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has duration"@en ;
+    rdfs:comment "The total length or time span throughout which an agreement, state, or process remains in effect."@en ;
+    rdfs:domain ont:SupplyContract ;
+    rdfs:range xsd:duration .
+
+ont:hasIssueYear a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has issue year"@en ;
+    rdfs:comment "The calendar year during which an official credential or document was granted."@en ;
+    rdfs:domain ont:Certification ;
+    rdfs:range xsd:gYear .
+
+ont:hasRoastLevel a owl:DatatypeProperty ;
+    rdfs:label "has roast level"@en ;
+    rdfs:comment "The degree or intensity to which coffee beans have been roasted during processing."@en ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range xsd:token .
+
+ont:hasRobustaPercentage a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has robusta percentage"@en ;
+    rdfs:comment "The proportional content of Robusta coffee beans contained in a blend, expressed as a percentage."@en ;
+    rdfs:subPropertyOf ont:hasBeanPercentage ;
+    rdfs:domain ont:CoffeeProduct ;
+    rdfs:range xsd:decimal .
+
+ont:hasSigningDate a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has signing date"@en ;
+    rdfs:comment "The calendar date on which an agreement was officially endorsed and enacted."@en ;
+    rdfs:domain ont:SupplyContract ;
+    rdfs:range xsd:gYearMonth .
+
+ont:hasStandard a owl:DatatypeProperty ;
+    rdfs:label "has standard"@en ;
+    rdfs:comment "The formal framework, regulatory benchmark, or set of criteria against which conformity is verified."@en ;
+    rdfs:domain ont:Certification ;
+    rdfs:range xsd:token .
+
+ont:hasSupplyTerms a owl:DatatypeProperty ;
+    rdfs:label "has supply terms"@en ;
+    rdfs:comment "The commercial framework and operational conditions under which transactions and deliveries are conducted."@en ;
+    rdfs:domain ont:CoffeeSupplier ;
+    rdfs:range xsd:token .
+
+ont:hasUnit a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has unit"@en ;
+    rdfs:comment "The standard scale or measurement metric applied to quantify an amount or volume."@en ,
+        "The standard unit of measurement corresponding to a numerical dimension or quantity."@en ;
+    rdfs:domain ont:PackageSize ,
+        ont:Quantification ;
+    rdfs:range xsd:token .
+
+ont:hasValue a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "has value"@en ;
+    rdfs:comment "The numeric or quantitative magnitude assigned to a metric, quota, or rate."@en ,
+        "The quantitative numerical measure, amount, or weight."@en ;
+    rdfs:domain ont:Quantification ,
+        ont:Quantity ;
+    rdfs:range xsd:decimal .

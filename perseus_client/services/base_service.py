@@ -1,10 +1,11 @@
+import os
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional, List
 from collections.abc import Coroutine
 import aiohttp
 import certifi
 import ssl
-from ..exceptions import APIException, ConfigurationException
+from ..exceptions import APIException, ConfigurationException, PerseusException
 import logging
 from perseus_client.config import settings
 import asyncio
@@ -125,3 +126,37 @@ class BaseService:
         """
         return await asyncio.gather(*tasks)
 
+    async def _download_file_async(
+        self, session: aiohttp.ClientSession, url: str, output_path: str
+    ):
+        """
+        Asynchronously downloads a file from a URL and saves it.
+        """
+        logger.debug(f"Downloading file from pre-signed URL to {output_path}")
+        output_dir = os.path.dirname(output_path)
+        if output_dir and not os.path.exists(output_dir):
+            os.makedirs(output_dir, exist_ok=True)
+        try:
+            async with await session.get(url) as response:
+                response.raise_for_status()
+                with open(output_path, "wb") as f:
+                    while True:
+                        chunk = await response.content.read(1024)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+        except aiohttp.ClientResponseError as e:
+            logger.error(
+                f"Failed to download file from {url}. Status: {e.status}", exc_info=True
+            )
+            raise PerseusException(
+                f"Failed to download file. Status: {e.status}, " f"Message: {e.message}"
+            ) from e
+        except Exception as e:
+            logger.error(
+                f"An unexpected error occurred during file download: {e}", exc_info=True
+            )
+            raise PerseusException(
+                f"An unexpected error occurred during file download: {e}"
+            ) from e
+        logger.debug(f"File downloaded successfully to {output_path}")

@@ -18,7 +18,10 @@ from .models import (
     FileStatus,
     Job,
     JobStatus,
+    JobType,
     Ontology,
+    GeneratedOntology,
+    OntologyGenerationJob,
     OntologyStatus,
     KnowledgeGraph,
 )
@@ -84,6 +87,44 @@ def build_graph(
         max_concurrency=max_concurrency,
         return_exceptions=return_exceptions
     )
+
+
+def generate_ontology(
+    file_paths: List[str],
+    usecase: str,
+    languages: List[str],
+    refresh_ontology: bool = False,
+    ontology_name: Optional[str] = None,
+    project_id: Optional[str] = None,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+    timeout: int = 3600,
+) -> GeneratedOntology:
+    return _get_client().generate_ontology(
+        file_paths=file_paths,
+        usecase=usecase,
+        languages=languages,
+        refresh_ontology=refresh_ontology,
+        ontology_name=ontology_name,
+        project_id=project_id,
+        max_concurrency=max_concurrency,
+        timeout=timeout,
+    )
+
+
+def submit_ontology_generation_job(
+    file_ids: List[str],
+    usecase: str,
+    languages: List[str],
+    ontology_name: Optional[str] = None,
+    project_id: Optional[str] = None,
+) -> OntologyGenerationJob:
+    return _get_client().job.submit_ontology_generation_job(
+        file_ids, usecase, languages, ontology_name, project_id
+    )
+
+
+def download_ontology(ontology_id: str, output_path: Optional[str] = None) -> str:
+    return _get_client().ontology.download_ontology(ontology_id, output_path)
 
 
 def interlink(
@@ -234,6 +275,49 @@ async def build_graph_async(
         )
 
 
+async def generate_ontology_async(
+    file_paths: List[str],
+    usecase: str,
+    languages: List[str],
+    refresh_ontology: bool = False,
+    ontology_name: Optional[str] = None,
+    project_id: Optional[str] = None,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+    timeout: int = 3600,
+) -> GeneratedOntology:
+    async with PerseusClient() as client:
+        return await client.generate_ontology_async(
+            file_paths=file_paths,
+            usecase=usecase,
+            languages=languages,
+            refresh_ontology=refresh_ontology,
+            ontology_name=ontology_name,
+            project_id=project_id,
+            max_concurrency=max_concurrency,
+            timeout=timeout,
+        )
+
+
+async def submit_ontology_generation_job_async(
+    file_ids: List[str],
+    usecase: str,
+    languages: List[str],
+    ontology_name: Optional[str] = None,
+    project_id: Optional[str] = None,
+) -> OntologyGenerationJob:
+    async with PerseusClient() as client:
+        return await client.job.submit_ontology_generation_job_async(
+            file_ids, usecase, languages, ontology_name, project_id
+        )
+
+
+async def download_ontology_async(
+    ontology_id: str, output_path: Optional[str] = None
+) -> str:
+    async with PerseusClient() as client:
+        return await client.ontology.download_ontology_async(ontology_id, output_path)
+
+
 async def interlink_async(
     kbs: List[KnowledgeGraph],
     interlinking_key_uris: List[str] = ["http://www.w3.org/2000/01/rdf-schema#label"],
@@ -373,11 +457,17 @@ __all__ = [
     "FileStatus",
     "Job",
     "JobStatus",
+    "JobType",
     "Ontology",
+    "GeneratedOntology",
+    "OntologyGenerationJob",
     "OntologyStatus",
     "KnowledgeGraph",
     "build_graph",
     "interlink",
+    "generate_ontology",
+    "submit_ontology_generation_job",
+    "download_ontology",
     "upload_file",
     "find_files",
     "find_file",
@@ -398,6 +488,9 @@ __all__ = [
     "close",
     "build_graph_async",
     "interlink_async",
+    "generate_ontology_async",
+    "submit_ontology_generation_job_async",
+    "download_ontology_async",
     "upload_file_async",
     "find_files_async",
     "find_file_async",

@@ -574,3 +574,81 @@ async def test_wait_for_ontology_upload_async(mock_perseus_client):
     mock_client_instance.ontology.wait_for_ontology_upload_async.assert_called_once_with(
         ontology_id, 0.5, 3600
     )
+
+
+@patch("perseus_client._get_client")
+def test_generate_ontology(mock_get_client):
+    mock_client = MagicMock()
+    mock_get_client.return_value = mock_client
+
+    perseus_client.generate_ontology(
+        file_paths=["a.txt"], usecase="usecase", languages=["en"]
+    )
+
+    mock_client.generate_ontology.assert_called_once_with(
+        file_paths=["a.txt"],
+        usecase="usecase",
+        languages=["en"],
+        refresh_ontology=False,
+        ontology_name=None,
+        project_id=None,
+        max_concurrency=10,
+        timeout=3600,
+    )
+
+
+@patch("perseus_client._get_client")
+def test_submit_ontology_generation_job(mock_get_client):
+    mock_client = MagicMock()
+    mock_get_client.return_value = mock_client
+
+    perseus_client.submit_ontology_generation_job(["file1"], "usecase", ["en"])
+
+    mock_client.job.submit_ontology_generation_job.assert_called_once_with(
+        ["file1"], "usecase", ["en"], None, None
+    )
+
+
+@patch("perseus_client._get_client")
+def test_download_ontology(mock_get_client):
+    mock_client = MagicMock()
+    mock_get_client.return_value = mock_client
+
+    perseus_client.download_ontology("onto1", "out.ttl")
+
+    mock_client.ontology.download_ontology.assert_called_once_with("onto1", "out.ttl")
+
+
+@pytest.mark.asyncio
+@patch("perseus_client.PerseusClient")
+async def test_generate_ontology_async(mock_perseus_client):
+    mock_client_instance = AsyncMock()
+    mock_perseus_client.return_value.__aenter__.return_value = mock_client_instance
+
+    await perseus_client.generate_ontology_async(
+        file_paths=["a.txt"], usecase="usecase", languages=["en"], timeout=60
+    )
+
+    mock_client_instance.generate_ontology_async.assert_called_once_with(
+        file_paths=["a.txt"],
+        usecase="usecase",
+        languages=["en"],
+        refresh_ontology=False,
+        ontology_name=None,
+        project_id=None,
+        max_concurrency=10,
+        timeout=60,
+    )
+
+
+@pytest.mark.asyncio
+@patch("perseus_client.PerseusClient")
+async def test_download_ontology_async(mock_perseus_client):
+    mock_client_instance = AsyncMock()
+    mock_perseus_client.return_value.__aenter__.return_value = mock_client_instance
+
+    await perseus_client.download_ontology_async("onto1")
+
+    mock_client_instance.ontology.download_ontology_async.assert_called_once_with(
+        "onto1", None
+    )

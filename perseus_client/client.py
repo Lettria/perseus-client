@@ -21,6 +21,7 @@ from .models import (
     OntologyStatus,
     FileStatus,
     KnowledgeGraph,
+    GeneratedOntology,
     Entity,
     Relation,
     Document,
@@ -439,6 +440,84 @@ class PerseusClient:
             project_id=project_id,
             max_concurrency=max_concurrency,
             return_exceptions=return_exceptions,
+        )
+
+    def generate_ontology(
+        self,
+        file_paths: List[str],
+        usecase: str,
+        languages: List[str],
+        refresh_ontology: bool = False,
+        ontology_name: Optional[str] = None,
+        project_id: Optional[str] = None,
+        max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Synchronously generates an ontology from one or more files.
+        See `generate_ontology_async` for the arguments.
+        """
+        opened = self._ensure_active()
+        try:
+            if not self._loop:
+                raise ConfigurationException("Event loop not initialized.")
+            return self._loop.run_until_complete(
+                self.generate_ontology_async(
+                    file_paths,
+                    usecase,
+                    languages,
+                    refresh_ontology,
+                    ontology_name,
+                    project_id,
+                    max_concurrency,
+                    timeout,
+                )
+            )
+        finally:
+            if opened:
+                self.close()
+
+    async def generate_ontology_async(
+        self,
+        file_paths: List[str],
+        usecase: str,
+        languages: List[str],
+        refresh_ontology: bool = False,
+        ontology_name: Optional[str] = None,
+        project_id: Optional[str] = None,
+        max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Asynchronously generates an ontology from one or more files.
+
+        Prefer `async with PerseusClient() as client:`. If the client isn't active, a
+        session is opened in the running loop and stays open until `close()` is called.
+        Args:
+            file_paths: The files to generate the ontology from. They are used together
+                to produce a single ontology.
+            usecase: A description of what the ontology will be used for.
+            languages: Language codes of the ontology labels, e.g. ["en", "fr"].
+            refresh_ontology: Whether to force a new generation job instead of reusing
+                the latest one run on the same files, usecase and languages.
+            ontology_name: Name of the generated ontology. The API picks one if omitted.
+                Ignored when an earlier generation is reused.
+            project_id: The project to assign the job to.
+            max_concurrency: The maximum number of files uploaded at the same time.
+            timeout: Wall-clock limit in seconds for the generation job.
+        Returns:
+            The generated ontology, with its TTL content.
+        """
+        await self._ensure_active_async()
+        return await self.build.generate_ontology_async(
+            file_paths=file_paths,
+            usecase=usecase,
+            languages=languages,
+            refresh_ontology=refresh_ontology,
+            ontology_name=ontology_name,
+            project_id=project_id,
+            max_concurrency=max_concurrency,
+            timeout=timeout,
         )
 
     def interlink(
