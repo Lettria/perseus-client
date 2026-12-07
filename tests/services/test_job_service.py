@@ -344,3 +344,152 @@ async def test_wait_for_tasks(client: PerseusClient):
 
     results = await client.job._wait_for_tasks(tasks, descriptions)
     assert results == [0, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_submit_ontology_generation_job(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 201
+    response.json.return_value = {
+        "job": {"id": "job1", "status": "PENDING"},
+        "generationOntologyId": "onto1",
+    }
+
+    result = await client.job.submit_ontology_generation_job_async(
+        file_ids=["file1", "file2"],
+        usecase="Track suppliers of a retail company",
+        languages=["en", "fr"],
+        ontology_name="suppliers",
+        project_id="project1",
+    )
+
+    assert result.job.id == "job1"
+    assert result.job.status == JobStatus.PENDING
+    assert result.ontology_id == "onto1"
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        f"{client.api_host}/api/v0/job/submit",
+        json={
+            "type": "ot",
+            "fileIds": ["file1", "file2"],
+            "usecase": "Track suppliers of a retail company",
+            "languages": ["en", "fr"],
+            "ontologyName": "suppliers",
+            "projectId": "project1",
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_submit_ontology_generation_job_omits_optional_fields(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 201
+    response.json.return_value = {
+        "job": {"id": "job1", "status": "PENDING"},
+        "generationOntologyId": "onto1",
+    }
+
+    await client.job.submit_ontology_generation_job_async(
+        file_ids=["file1"], usecase="usecase", languages=["en"]
+    )
+
+    payload = mock_aiohttp_session_instance.request.call_args.kwargs["json"]
+    assert "ontologyName" not in payload
+    assert "projectId" not in payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "file_ids, usecase, languages",
+    [
+        ([], "usecase", ["en"]),
+        (["file1"], "", ["en"]),
+        (["file1"], "   ", ["en"]),
+        (["file1"], "usecase", []),
+    ],
+)
+async def test_submit_ontology_generation_job_validates_input(
+    client: PerseusClient, mock_aiohttp_session_instance, file_ids, usecase, languages
+):
+    with pytest.raises(PerseusException):
+        await client.job.submit_ontology_generation_job_async(
+            file_ids=file_ids, usecase=usecase, languages=languages
+        )
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+
+def _ot_job(job_id, files, usecase="Track suppliers", languages=("en", "fr"), **extra):
+    return {
+        "id": job_id,
+        "status": "SUCCEEDED",
+        "stopped": False,
+        "usecase": usecase,
+        "languages": list(languages),
+        "files": [{"id": f, "name": f"{f}.txt"} for f in files],
+        "ontologyId": None,
+        **extra,
+    }
+
+
+@pytest.mark.asyncio
+async def test_find_ontology_generation_jobs_matches_files_usecase_and_languages(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 200
+    response.json.return_value = {
+        "jobs": [
+            _ot_job("same-in-other-order", ["file2", "file1"], languages=("fr", "en")),
+            _ot_job("subset", ["file1"]),
+            _ot_job("superset", ["file1", "file2", "file3"]),
+            _ot_job("other-usecase", ["file1", "file2"], usecase="Other"),
+            _ot_job("other-languages", ["file1", "file2"], languages=("en",)),
+            _ot_job("seeded", ["file1", "file2"], ontologyId="seed"),
+            _ot_job(
+                "stopped", ["file1", "file2"], stopped=True, status="RUNNING"
+            ),
+        ],
+        "count": 7,
+    }
+
+    jobs = await client.job.find_ontology_generation_jobs_async(
+        file_ids=["file1", "file2"],
+        usecase="Track suppliers",
+        languages=["en", "fr"],
+    )
+
+    assert [job.id for job in jobs] == ["same-in-other-order", "stopped"]
+    assert jobs[1].stopped is True
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        f"{client.api_host}/api/v0/job/find",
+        params={"limit": 100, "skip": 0, "orderBy": "createdAt", "orderDirection": "DESC"},
+        json={"type": "ot"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_find_ontology_generation_jobs_reads_following_pages(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 200
+    response.json.side_effect = [
+        {"jobs": [_ot_job("other", ["x"]), _ot_job("other2", ["y"])], "count": 3},
+        {"jobs": [_ot_job("match", ["file1"], languages=("en",))], "count": 3},
+    ]
+
+    jobs = await client.job.find_ontology_generation_jobs_async(
+        file_ids=["file1"], usecase="Track suppliers", languages=["en"], page_size=2
+    )
+
+    assert [job.id for job in jobs] == ["match"]
+    assert mock_aiohttp_session_instance.request.call_count == 2
+    assert (
+        mock_aiohttp_session_instance.request.call_args.kwargs["params"]["skip"] == 2
+    )
+

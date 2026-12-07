@@ -28,6 +28,7 @@ Lettria's Perseus service is designed to solve this problem. It transforms your 
 
 - **Asynchronous Client**: High-performance, non-blocking API calls using `asyncio` and `aiohttp`.
 - **Simple Interface**: Easy-to-use methods for file operations, ontology management, and graph building.
+- **Ontology Generation**: Generate an ontology tailored to your use case directly from your documents.
 - **Data Validation**: Robust data modeling with `pydantic`.
 - **Neo4j Integration**: Directly save your graph data to a Neo4j instance.
 - **FalkorDB Integration**: Directly save your graph data to a FalkorDB instance.
@@ -38,16 +39,16 @@ Lettria's Perseus service is designed to solve this problem. It transforms your 
 
 ```bash
 # For Neo4j, FalkorDB and Spanner Graph support
-pip install "perseus-client[all]==1.0.0-rc.24"
+pip install "perseus-client[all]==1.0.0-rc.27"
 
 # For Neo4j support
-pip install "perseus-client[neo4j]==1.0.0-rc.24"
+pip install "perseus-client[neo4j]==1.0.0-rc.27"
 
 # For FalkorDB support
-pip install "perseus-client[falkordb]==1.0.0-rc.24"
+pip install "perseus-client[falkordb]==1.0.0-rc.27"
 
 # For Spanner Graph support
-pip install "perseus-client[spanner]==1.0.0-rc.24"
+pip install "perseus-client[spanner]==1.0.0-rc.27"
 ```
 
 ## 🚀 Quick Start
@@ -179,6 +180,27 @@ except Exception as e:
     print(f"An error occurred: {e}")
 ```
 
+### Generating an Ontology
+
+If you don't have an ontology yet, Perseus can generate one from your documents. Describe what the ontology is for and the languages of its labels; all files are used together to produce a single ontology.
+
+```python
+import perseus_client
+
+ontology = perseus_client.generate_ontology(
+    file_paths=["path/to/document1.txt", "path/to/document2.txt"],
+    usecase="Track the suppliers, products and contracts of a retail company",
+    languages=["en"],
+)
+ontology.save_ttl("output/ontology.ttl")
+
+# Use it to build a graph
+knowledge_graphs = perseus_client.build_graph(
+    file_paths=["path/to/document1.txt"],
+    ontology_path="output/ontology.ttl",
+)
+```
+
 ## ⚡ Advanced Usage: Asynchronous Client
 
 For long-running asynchronous applications or when you need explicit control over the client's lifecycle, you can use `PerseusClient` as an asynchronous context manager. This ensures connections are managed optimally and closed precisely when you're done.
@@ -265,6 +287,40 @@ graphs = [r for r in results if isinstance(r, KnowledgeGraph)]
 failed = [(p, r) for p, r in zip(paths, results) if isinstance(r, BaseException)]
 ```
 
+### `client.generate_ontology`
+
+```python
+def generate_ontology(
+    file_paths: List[str],
+    usecase: str,
+    languages: List[str],
+    refresh_ontology: bool = False,
+    ontology_name: Optional[str] = None,
+    project_id: Optional[str] = None,
+    max_concurrency: int = 10,
+    timeout: int = 3600,
+) -> GeneratedOntology:
+```
+
+Uploads the files, runs an ontology generation job on all of them (or reuses the latest one on the same files, usecase and languages, like `build_graph` does for graphs), and returns the generated ontology. The ontology is also saved in your workspace, so you can find it in the Perseus app.
+
+**Note:** The total input size and the number of ontology generation jobs per 30 days depend on your workspace plan. Going over a limit raises an `APIException` with the plan's limit in its message.
+
+| Parameter         | Type            | Description                                                                      | Default             |
+| ----------------- | --------------- | -------------------------------------------------------------------------------- | ------------------- |
+| `file_paths`      | `List[str]`     | The files to generate the ontology from. They are used together.                 |                     |
+| `usecase`         | `str`           | What the ontology will be used for. It guides which concepts and relations it covers. |                |
+| `languages`       | `List[str]`     | Language codes of the ontology labels, e.g. `["en", "fr"]`.                      |                     |
+| `refresh_ontology` | `bool`         | Whether to force a new generation job. By default, the latest generation on the same files, usecase and languages is reused (waited for if still running), unless it failed, was stopped or its ontology was deleted. Generation uses an LLM, so a new job can give a different ontology. | `False` |
+| `ontology_name`   | `Optional[str]` | Name of the generated ontology. Ignored when an earlier generation is reused.    | A random name       |
+| `project_id`      | `Optional[str]` | The project to assign the job to.                                                | `None`              |
+| `max_concurrency` | `int`           | The maximum number of files uploaded at the same time. Must be at least 1.       | `10`                |
+| `timeout`         | `int`           | Wall-clock limit in seconds for the generation job, including queue time.        | `3600`              |
+
+The returned `GeneratedOntology` has `id`, `name`, `job_id` and `ttl_content` fields, and `to_ttl()` / `save_ttl(file_path)` methods.
+
+To run the steps yourself, use `client.job.submit_ontology_generation_job(file_ids, usecase, languages)`, which returns the job and the ID of the ontology it will produce, then `client.job.run_job(job_id)` and `client.ontology.download_ontology(ontology_id, output_path)`.
+
 ### `KnowledgeGraph.interlink`
 
 ```python
@@ -297,6 +353,7 @@ For more detailed examples, check out the [`examples/`](./examples/) directory. 
 - **[Entity Linked Graph](./examples/simple/entity-linked-graph/)**: Interlink multiple graphs into a unified structure.
 - **[File Operations](./examples/simple/file-operations/)**: Upload and manage files.
 - **[Graph Manipulation](./examples/simple/graph-manipulation/)**: Perform custom modifications on the graph.
+- **[Ontology Generation](./examples/simple/ontology-generation/)**: Generate an ontology from your documents, then build a graph with it.
 - **[Ontology Operations](./examples/simple/ontology-operations/)**: Upload and manage ontologies.
 - **[SPARQL Query](./examples/simple/sparql-query/)**: Query the graph using SPARQL.
 

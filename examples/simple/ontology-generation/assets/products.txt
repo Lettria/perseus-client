@@ -1,0 +1,9 @@
+Northwind Retail sells three coffee products in its stores. "Morning Roast" is a
+medium roast made from 100% arabica beans supplied by Andes Beans Ltd. It is sold
+in 250 g and 1 kg bags. "Espresso Forte" is a dark roast blending 70% arabica and
+30% robusta beans, the robusta coming from Kilimanjaro Growers Cooperative.
+"Organic Origins" is made only from organic robusta beans and is sold exclusively
+in the Amsterdam and Utrecht stores.
+
+Each product is managed by a category manager. Sofia Janssen manages the coffee
+category and approves every new supplier contract above 50,000 EUR.

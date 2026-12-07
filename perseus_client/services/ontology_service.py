@@ -43,6 +43,13 @@ class OntologyService(BaseService):
     def upload_ontology(self, ontology_path: str) -> Ontology:
         return self._loop.run_until_complete(self.upload_ontology_async(ontology_path))
 
+    def download_ontology(
+        self, ontology_id: str, output_path: Optional[str] = None
+    ) -> str:
+        return self._loop.run_until_complete(
+            self.download_ontology_async(ontology_id, output_path)
+        )
+
     def wait_for_ontology_upload(
         self,
         ontology_id: str,
@@ -77,10 +84,14 @@ class OntologyService(BaseService):
         return {"ontology": ontology, "upload_url": upload_url}
 
     async def find_ontologies_async(
-        self, ids: Optional[list[str]] = None, source_hashes: Optional[list[str]] = None
+        self,
+        ids: Optional[list[str]] = None,
+        source_hashes: Optional[list[str]] = None,
+        generation_job_ids: Optional[list[str]] = None,
     ) -> list[Ontology]:
         """
-        Asynchronously finds one or more ontologies by their IDs.
+        Asynchronously finds ontologies by their IDs, content hashes, or the
+        generation jobs that produced them.
         """
         logger.debug(
             "Finding ontologies with ids: %s or source_hashes: %s", ids, source_hashes
@@ -90,6 +101,8 @@ class OntologyService(BaseService):
             payload["ids"] = ids
         if source_hashes:
             payload["sourceHashes"] = source_hashes
+        if generation_job_ids:
+            payload["generationJobIds"] = generation_job_ids
         response = await self._request("POST", "/api/v0/ontology/find", json=payload)
         ontologies: list[Ontology] = []
         for ontology_data in response["ontologies"]:
@@ -99,6 +112,7 @@ class OntologyService(BaseService):
                 name=ontology_data["name"],
                 status=OntologyStatus(ontology_data["status"]),
                 created_at=datetime.fromisoformat(created_at_str),
+                generation_job_id=ontology_data.get("generationJobId"),
             )
             ontologies.append(ontology)
         return ontologies
@@ -192,6 +206,29 @@ class OntologyService(BaseService):
             ) from e
         
         return ontology_obj
+
+    async def download_ontology_async(
+        self, ontology_id: str, output_path: Optional[str] = None
+    ) -> str:
+        """
+        Asynchronously downloads an ontology's TTL content.
+
+        Args:
+            ontology_id: The ID of the ontology to download.
+            output_path: Where to save the file. Defaults to `<ontology_id>.ttl`.
+        Returns:
+            The path the ontology was saved to.
+        """
+        if output_path is None:
+            output_path = f"{ontology_id}.ttl"
+        logger.debug(f"Fetching download URL for ontology {ontology_id}")
+        response = await self._request("GET", f"/api/v0/ontology/{ontology_id}/download")
+        async with self._transfer() as download_session:
+            await self._download_file_async(
+                download_session, response["presignedUrl"], output_path
+            )
+        logger.debug(f"Downloaded ontology {ontology_id} to {output_path}")
+        return output_path
 
     async def wait_for_ontology_upload_async(
         self,
