@@ -535,6 +535,84 @@ class BuildService:
             ttl_content=ttl_content,
         )
 
+    def enrich_ontology(
+        self,
+        ontology_id: str,
+        source_ontology_id: str,
+        ontology_name: Optional[str] = None,
+        commit_message: Optional[str] = None,
+        project_id: Optional[str] = None,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Synchronously enriches an ontology. See `enrich_ontology_async`.
+        """
+        return self._job._loop.run_until_complete(
+            self.enrich_ontology_async(
+                ontology_id,
+                source_ontology_id,
+                ontology_name,
+                commit_message,
+                project_id,
+                timeout,
+            )
+        )
+
+    async def enrich_ontology_async(
+        self,
+        ontology_id: str,
+        source_ontology_id: str,
+        ontology_name: Optional[str] = None,
+        commit_message: Optional[str] = None,
+        project_id: Optional[str] = None,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Enriches an existing ontology with the content of another one and returns
+        the enriched ontology as a new ontology. Both must already exist in the workspace.
+        Args:
+            ontology_id: ID of the base ontology to enrich.
+            source_ontology_id: ID of the ontology whose content enriches the base one.
+            ontology_name: Name of the enriched ontology. Defaults to the base name
+                with an "-enriched" suffix.
+            commit_message: Version message of the enriched ontology.
+            project_id: The project to assign the job to.
+            timeout: Wall-clock limit in seconds for the enrichment job.
+        Returns:
+            The enriched ontology, with its TTL content.
+        """
+        submitted = await self._job.submit_ontology_enrichment_job_async(
+            ontology_id=ontology_id,
+            source_ontology_id=source_ontology_id,
+            ontology_name=ontology_name,
+            commit_message=commit_message,
+            project_id=project_id,
+        )
+        await self._job.run_job_async(job_id=submitted.job.id, timeout=timeout)
+
+        # The files-bucket upload event marks the ontology as uploaded once the result is copied.
+        ontology = await self._ontology.wait_for_ontology_upload_async(
+            submitted.ontology_id
+        )
+
+        output_dir = tempfile.mkdtemp(prefix="perseus-client-")
+        try:
+            output_path = await self._ontology.download_ontology_async(
+                ontology.id, os.path.join(output_dir, f"{ontology.id}.ttl")
+            )
+            with open(output_path, "r", encoding="utf-8") as f:
+                ttl_content = f.read()
+        finally:
+            shutil.rmtree(output_dir, ignore_errors=True)
+
+        logger.info(f"Ontology {ontology.name} enriched successfully.")
+        return GeneratedOntology(
+            id=ontology.id,
+            name=ontology.name,
+            job_id=submitted.job.id,
+            ttl_content=ttl_content,
+        )
+
     async def interlink_async(
         self,
         kbs: List[KnowledgeGraph],

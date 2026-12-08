@@ -544,6 +544,72 @@ class PerseusClient:
             timeout=timeout,
         )
 
+    def enrich_ontology(
+        self,
+        ontology_id: str,
+        source_ontology_id: str,
+        ontology_name: Optional[str] = None,
+        commit_message: Optional[str] = None,
+        project_id: Optional[str] = None,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Synchronously enriches an ontology with another one.
+        See `enrich_ontology_async` for the arguments.
+        """
+        opened = self._ensure_active()
+        try:
+            if not self._loop:
+                raise ConfigurationException("Event loop not initialized.")
+            return self._loop.run_until_complete(
+                self.enrich_ontology_async(
+                    ontology_id,
+                    source_ontology_id,
+                    ontology_name,
+                    commit_message,
+                    project_id,
+                    timeout,
+                )
+            )
+        finally:
+            if opened:
+                self.close()
+
+    async def enrich_ontology_async(
+        self,
+        ontology_id: str,
+        source_ontology_id: str,
+        ontology_name: Optional[str] = None,
+        commit_message: Optional[str] = None,
+        project_id: Optional[str] = None,
+        timeout: int = 3600,
+    ) -> GeneratedOntology:
+        """
+        Asynchronously enriches an ontology with the content of another one.
+
+        Both ontologies must already exist in the workspace. The result is a new
+        ontology; the base one is left untouched.
+        Args:
+            ontology_id: ID of the base ontology to enrich.
+            source_ontology_id: ID of the ontology whose content enriches the base one.
+            ontology_name: Name of the enriched ontology. Defaults to the base name
+                with an "-enriched" suffix.
+            commit_message: Version message of the enriched ontology.
+            project_id: The project to assign the job to.
+            timeout: Wall-clock limit in seconds for the enrichment job.
+        Returns:
+            The enriched ontology, with its TTL content.
+        """
+        await self._ensure_active_async()
+        return await self.build.enrich_ontology_async(
+            ontology_id=ontology_id,
+            source_ontology_id=source_ontology_id,
+            ontology_name=ontology_name,
+            commit_message=commit_message,
+            project_id=project_id,
+            timeout=timeout,
+        )
+
     def interlink(
         self,
         kbs: List[KnowledgeGraph],

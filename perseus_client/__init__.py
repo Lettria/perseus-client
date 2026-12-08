@@ -111,6 +111,24 @@ def generate_ontology(
     )
 
 
+def enrich_ontology(
+    ontology_id: str,
+    source_ontology_id: str,
+    ontology_name: Optional[str] = None,
+    commit_message: Optional[str] = None,
+    project_id: Optional[str] = None,
+    timeout: int = 3600,
+) -> GeneratedOntology:
+    return _get_client().enrich_ontology(
+        ontology_id=ontology_id,
+        source_ontology_id=source_ontology_id,
+        ontology_name=ontology_name,
+        commit_message=commit_message,
+        project_id=project_id,
+        timeout=timeout,
+    )
+
+
 def submit_ontology_generation_job(
     file_ids: List[str],
     usecase: str,
@@ -272,6 +290,25 @@ async def build_graph_async(
             project_id=project_id,
             max_concurrency=max_concurrency,
             return_exceptions=return_exceptions
+        )
+
+
+async def enrich_ontology_async(
+    ontology_id: str,
+    source_ontology_id: str,
+    ontology_name: Optional[str] = None,
+    commit_message: Optional[str] = None,
+    project_id: Optional[str] = None,
+    timeout: int = 3600,
+) -> GeneratedOntology:
+    async with PerseusClient() as client:
+        return await client.enrich_ontology_async(
+            ontology_id=ontology_id,
+            source_ontology_id=source_ontology_id,
+            ontology_name=ontology_name,
+            commit_message=commit_message,
+            project_id=project_id,
+            timeout=timeout,
         )
 
 
@@ -466,6 +503,7 @@ __all__ = [
     "build_graph",
     "interlink",
     "generate_ontology",
+    "enrich_ontology",
     "submit_ontology_generation_job",
     "download_ontology",
     "upload_file",
@@ -489,6 +527,7 @@ __all__ = [
     "build_graph_async",
     "interlink_async",
     "generate_ontology_async",
+    "enrich_ontology_async",
     "submit_ontology_generation_job_async",
     "download_ontology_async",
     "upload_file_async",

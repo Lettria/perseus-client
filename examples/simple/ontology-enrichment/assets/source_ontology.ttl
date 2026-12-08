@@ -1,0 +1,27 @@
+@prefix : <http://example.org/compliance#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/compliance> a owl:Ontology ;
+    rdfs:label "Supplier compliance"@en .
+
+:Supplier a owl:Class ;
+    rdfs:label "Supplier"@en .
+
+:Certification a owl:Class ;
+    rdfs:label "Certification"@en ;
+    rdfs:comment "A quality or sustainability certification held by a supplier."@en .
+
+:Contract a owl:Class ;
+    rdfs:label "Contract"@en .
+
+:holdsCertification a owl:ObjectProperty ;
+    rdfs:label "holds certification"@en ;
+    rdfs:domain :Supplier ;
+    rdfs:range :Certification .
+
+:contractValue a owl:DatatypeProperty ;
+    rdfs:label "contract value"@en ;
+    rdfs:domain :Contract ;
+    rdfs:range xsd:decimal .

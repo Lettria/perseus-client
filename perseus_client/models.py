@@ -336,6 +336,7 @@ class JobType(str, Enum):
 
     GRAPH_BUILDING = "t2g"
     ONTOLOGY_GENERATION = "ot"
+    ONTOLOGY_ENRICHMENT = "ot-enrichment"
 
 
 class JobStatus(str, Enum):

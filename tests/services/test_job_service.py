@@ -422,6 +422,47 @@ async def test_submit_ontology_generation_job_validates_input(
     mock_aiohttp_session_instance.request.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_submit_ontology_enrichment_job(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    response = mock_aiohttp_session_instance.request.return_value.__aenter__.return_value
+    response.status = 201
+    response.json.return_value = {
+        "job": {"id": "job1", "status": "PENDING"},
+        "generationOntologyId": "onto3",
+    }
+
+    result = await client.job.submit_ontology_enrichment_job_async(
+        ontology_id="onto1", source_ontology_id="onto2", commit_message="merge"
+    )
+
+    assert result.job.id == "job1"
+    assert result.ontology_id == "onto3"
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        f"{client.api_host}/api/v0/job/submit",
+        json={
+            "type": "ot-enrichment",
+            "ontologyId": "onto1",
+            "sourceOntologyId": "onto2",
+            "commitMessage": "merge",
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ontology_id, source_id", [("", "b"), ("a", ""), ("a", "a")]
+)
+async def test_submit_ontology_enrichment_job_validates_input(
+    client: PerseusClient, mock_aiohttp_session_instance, ontology_id, source_id
+):
+    with pytest.raises(PerseusException):
+        await client.job.submit_ontology_enrichment_job_async(ontology_id, source_id)
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+
 def _ot_job(job_id, files, usecase="Track suppliers", languages=("en", "fr"), **extra):
     return {
         "id": job_id,
