@@ -39,16 +39,16 @@ Lettria's Perseus service is designed to solve this problem. It transforms your 
 
 ```bash
 # For Neo4j, FalkorDB and Spanner Graph support
-pip install "perseus-client[all]==1.0.0-rc.27"
+pip install "perseus-client[all]==1.0.0-rc.28"
 
 # For Neo4j support
-pip install "perseus-client[neo4j]==1.0.0-rc.27"
+pip install "perseus-client[neo4j]==1.0.0-rc.28"
 
 # For FalkorDB support
-pip install "perseus-client[falkordb]==1.0.0-rc.27"
+pip install "perseus-client[falkordb]==1.0.0-rc.28"
 
 # For Spanner Graph support
-pip install "perseus-client[spanner]==1.0.0-rc.27"
+pip install "perseus-client[spanner]==1.0.0-rc.28"
 ```
 
 ## 🚀 Quick Start
