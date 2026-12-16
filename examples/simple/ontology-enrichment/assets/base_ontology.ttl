@@ -1,0 +1,23 @@
+@prefix : <http://example.org/retail#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/retail> a owl:Ontology ;
+    rdfs:label "Retail products"@en .
+
+:Product a owl:Class ;
+    rdfs:label "Product"@en .
+
+:Supplier a owl:Class ;
+    rdfs:label "Supplier"@en .
+
+:suppliedBy a owl:ObjectProperty ;
+    rdfs:label "supplied by"@en ;
+    rdfs:domain :Product ;
+    rdfs:range :Supplier .
+
+:productName a owl:DatatypeProperty ;
+    rdfs:label "product name"@en ;
+    rdfs:domain :Product ;
+    rdfs:range xsd:string .

@@ -150,6 +150,54 @@ class JobService(BaseService):
         )
         return result
 
+    async def submit_ontology_enrichment_job_async(
+        self,
+        ontology_id: str,
+        source_ontology_id: str,
+        ontology_name: Optional[str] = None,
+        commit_message: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> OntologyGenerationJob:
+        """
+        Asynchronously submits a job that enriches an ontology with another one.
+
+        Args:
+            ontology_id: ID of the base ontology to enrich.
+            source_ontology_id: ID of the ontology whose content enriches the base one.
+            ontology_name: Name of the enriched ontology. Defaults to the base name
+                with an "-enriched" suffix.
+            commit_message: Version message of the enriched ontology.
+            project_id: The project to assign the job to.
+        Returns:
+            The submitted job and the ID of the enriched ontology it will produce.
+        """
+        if not ontology_id or not source_ontology_id:
+            raise PerseusException(
+                "Both ontology_id and source_ontology_id are required to enrich an ontology."
+            )
+        if ontology_id == source_ontology_id:
+            raise PerseusException("An ontology cannot be enriched with itself.")
+
+        payload: Dict[str, Any] = {
+            "type": JobType.ONTOLOGY_ENRICHMENT.value,
+            "ontologyId": ontology_id,
+            "sourceOntologyId": source_ontology_id,
+        }
+        if ontology_name:
+            payload["ontologyName"] = ontology_name
+        if commit_message:
+            payload["commitMessage"] = commit_message
+        if project_id:
+            payload["projectId"] = project_id
+
+        logger.debug(f"Submitting enrichment job: {ontology_id} <- {source_ontology_id}")
+        response = await self._request("POST", "/api/v0/job/submit", json=payload)
+        job_data = response["job"]
+        return OntologyGenerationJob(
+            job=Job(id=job_data["id"], status=job_data["status"]),
+            ontology_id=response["generationOntologyId"],
+        )
+
     async def update_job_project_async(
         self, job_id: str, project_id: Optional[str]
     ) -> None:
