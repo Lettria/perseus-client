@@ -2,7 +2,8 @@
 Data models for the Perseus client, designed for high-fidelity graph representation.
 """
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic.alias_generators import to_camel
 from datetime import datetime
 from enum import Enum
 import logging
@@ -362,3 +363,130 @@ class OntologyGenerationJob(BaseModel):
 
     job: Job
     ontology_id: str
+
+
+_BRAIN_MODEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class BrainSize(str, Enum):
+    """Enumeration for brain sizes."""
+
+    XS = "XS"
+    S = "S"
+    M = "M"
+    L = "L"
+    XL = "XL"
+
+
+class BrainStatus(str, Enum):
+    """Enumeration for brain statuses."""
+
+    CREATING = "CREATING"
+    READY = "READY"
+    UPDATING = "UPDATING"
+    REBUILDING = "REBUILDING"
+    DELETING = "DELETING"
+    FAILED = "FAILED"
+
+
+class BrainJobStatus(str, Enum):
+    """Enumeration for brain job statuses."""
+
+    PENDING = "PENDING"
+    INDEXING = "INDEXING"
+    INDEXED = "INDEXED"
+    REMOVING = "REMOVING"
+    FAILED = "FAILED"
+
+
+class BrainProfileEntity(BaseModel):
+    """An entity mentioned in a brain profile topic."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    type: str
+    name: str
+
+
+class BrainProfileTopic(BaseModel):
+    """A topic extracted in a brain profile."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    size: int
+    entities: List[BrainProfileEntity]
+    summary: Optional[str] = None
+
+
+class BrainProfile(BaseModel):
+    """Profile generated from the documents of a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    sync_id: Optional[str] = None
+    generated_at: datetime
+    documents: List[Any]
+    document_count: int
+    topics: List[BrainProfileTopic]
+    overview: Optional[str] = None
+
+
+class Brain(BaseModel):
+    """Represents a brain object returned by the API."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    id: str
+    name: str
+    size: BrainSize
+    status: BrainStatus
+    status_message: Optional[str] = None
+    description: Optional[str] = None
+    instructions: Optional[str] = None
+    profile: Optional[BrainProfile] = None
+    retrieval_config: Optional[Dict[str, Any]] = None
+    workspace_id: str
+    template_version: str
+    data_engine_version: Optional[str] = None
+    embedding_model: str
+    embedding_dimensions: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class BrainSummary(Brain):
+    """A brain as listed by find, with job counts and update information."""
+
+    job_counts: Dict[str, int]
+    followed_project_ids: List[str]
+    update_available: Optional[str] = None
+
+
+class BrainJobStatusEntry(BaseModel):
+    """Status of a job attached to a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    job_id: str
+    status: BrainJobStatus
+    status_message: Optional[str] = None
+
+
+class BrainStatusResponse(BaseModel):
+    """Brain with its stack status and attached job statuses."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    brain: Brain
+    stack_status: Optional[str] = None
+    jobs: List[BrainJobStatusEntry]
+
+
+class BrainFindResult(BaseModel):
+    """Result of a brain search."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    brains: List[BrainSummary]
+    count: int
+    can_use_brains: bool

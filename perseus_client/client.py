@@ -31,6 +31,7 @@ from .models import (
 from .exceptions import ConfigurationException
 from .services.file_service import FileService
 from .services.job_service import JobService
+from .services.brain_service import BrainService
 from .services.ontology_service import OntologyService
 from .services.build_service import BuildService, _NOT_PROVIDED, DEFAULT_MAX_CONCURRENCY
 from .config import settings
@@ -82,6 +83,7 @@ class PerseusClient:
         self._transfer_session: Optional[aiohttp.ClientSession] = None
         self._file: Optional[FileService] = None
         self._job: Optional[JobService] = None
+        self._brain: Optional[BrainService] = None
         self._ontology: Optional[OntologyService] = None
         self._neo4j: Optional[Neo4jService] = None
         self._falkordb: Optional[FalkorDBService] = None
@@ -148,6 +150,9 @@ class PerseusClient:
             self._session, self.api_host, self._loop, self._transfer_session
         )
         self._job = JobService(
+            self._session, self.api_host, self._loop, self._transfer_session
+        )
+        self._brain = BrainService(
             self._session, self.api_host, self._loop, self._transfer_session
         )
         self._ontology = OntologyService(
@@ -254,6 +259,13 @@ class PerseusClient:
         if not self._job:
             raise ConfigurationException("Job service not initialized.")
         return self._job
+
+    @property
+    def brain(self) -> BrainService:
+        self._ensure_active()
+        if not self._brain:
+            raise ConfigurationException("Brain service not initialized.")
+        return self._brain
 
     @property
     def ontology(self) -> OntologyService:

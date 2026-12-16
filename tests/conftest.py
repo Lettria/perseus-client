@@ -4,6 +4,7 @@ from perseus_client.client import PerseusClient
 from perseus_client.config import Settings
 from perseus_client.services.file_service import FileService
 from perseus_client.services.job_service import JobService
+from perseus_client.services.brain_service import BrainService
 from perseus_client.services.ontology_service import OntologyService
 from perseus_client.services.neo4j_service import Neo4jService
 from perseus_client.services.falkordb_service import FalkorDBService
@@ -86,6 +87,7 @@ def client(mock_token, mock_api_url, mock_aiohttp_session_instance, mock_event_l
         # Manually initialize services as __aenter__ is not called in this test context
         client_instance._file = FileService(client_instance._session, client_instance.api_host, client_instance._loop)
         client_instance._job = JobService(client_instance._session, client_instance.api_host, client_instance._loop)
+        client_instance._brain = BrainService(client_instance._session, client_instance.api_host, client_instance._loop)
         client_instance._ontology = OntologyService(client_instance._session, client_instance.api_host, client_instance._loop)
         client_instance._neo4j = Neo4jService(client_instance._loop)
         client_instance._falkordb = FalkorDBService(client_instance._loop)

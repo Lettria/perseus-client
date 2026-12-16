@@ -1,0 +1,339 @@
+import itertools
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from perseus_client.client import PerseusClient
+from perseus_client.exceptions import APIException, PerseusException
+from perseus_client.models import Brain, BrainFindResult, BrainJobStatus, BrainStatus
+from perseus_client.services.brain_service import BrainService
+
+
+def _brain(**overrides):
+    data = {
+        "id": "b1",
+        "name": "my brain",
+        "size": "S",
+        "status": "READY",
+        "statusMessage": None,
+        "description": None,
+        "instructions": None,
+        "profile": None,
+        "retrievalConfig": None,
+        "workspaceId": "w1",
+        "templateVersion": "1",
+        "dataEngineVersion": None,
+        "embeddingModel": "text-embedding-3-small",
+        "embeddingDimensions": 1536,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+    }
+    data.update(overrides)
+    return data
+
+
+def _response(status: int, payload: dict) -> AsyncMock:
+    ctx = AsyncMock()
+    ctx.__aenter__.return_value.json.return_value = payload
+    ctx.__aenter__.return_value.status = status
+    return ctx
+
+
+def _set_single(mock_session, status: int, payload: dict) -> None:
+    mock_session.request.return_value.__aenter__.return_value.json.return_value = (
+        payload
+    )
+    mock_session.request.return_value.__aenter__.return_value.status = status
+
+
+@pytest.mark.asyncio
+async def test_create_brain(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(mock_aiohttp_session_instance, 200, {"brain": _brain()})
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.create_async("my brain", "S", workspace_id="w1")
+
+    assert isinstance(result, Brain)
+    assert result.id == "b1"
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        url,
+        json={"name": "my brain", "size": "S", "workspaceId": "w1"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_brain_without_workspace_omits_key(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(mock_aiohttp_session_instance, 200, {"brain": _brain()})
+    url = f"{client.api_host}/api/v0/brain"
+
+    await client.brain.create_async("my brain", "S")
+
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST", url, json={"name": "my brain", "size": "S"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_brain_403(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(
+        mock_aiohttp_session_instance, 403, {"message": "Brain requires a paid plan"}
+    )
+
+    with pytest.raises(APIException) as exc:
+        await client.brain.create_async("my brain", "S")
+
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_find_brains_defaults(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    brain = _brain(
+        jobCounts={"INDEXED": 2}, followedProjectIds=["p1"], updateAvailable=None
+    )
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brains": [brain], "count": 1, "canUseBrains": True},
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.find_async()
+
+    assert isinstance(result, BrainFindResult)
+    assert result.count == 1
+    assert result.can_use_brains is True
+    assert result.brains[0].job_counts == {"INDEXED": 2}
+    assert result.brains[0].followed_project_ids == ["p1"]
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        f"{url}/find",
+        params={"limit": 10, "skip": 0},
+        json={},
+    )
+
+
+@pytest.mark.asyncio
+async def test_find_brains_with_filters(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brains": [], "count": 0, "canUseBrains": True},
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    await client.brain.find_async(
+        name="my brain",
+        statuses=["READY"],
+        workspace_id="w1",
+        order_by="createdAt",
+        order_direction="DESC",
+    )
+
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST",
+        f"{url}/find",
+        params={
+            "limit": 10,
+            "skip": 0,
+            "orderBy": "createdAt",
+            "orderDirection": "DESC",
+        },
+        json={"workspaceId": "w1", "name": "my brain", "statuses": ["READY"]},
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_status(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {
+            "brain": _brain(),
+            "stackStatus": "CREATE_COMPLETE",
+            "jobs": [{"jobId": "j1", "status": "INDEXING", "statusMessage": None}],
+        },
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.get_status_async("b1")
+
+    assert result.brain.id == "b1"
+    assert result.stack_status == "CREATE_COMPLETE"
+    assert result.jobs[0].job_id == "j1"
+    assert result.jobs[0].status == BrainJobStatus.INDEXING
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "GET", f"{url}/b1/status"
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_status_404(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(mock_aiohttp_session_instance, 404, {"message": "Not found"})
+
+    with pytest.raises(APIException) as exc:
+        await client.brain.get_status_async("b1")
+
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_update_null_and_omitted_keys(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(mock_aiohttp_session_instance, 200, {"brain": _brain()})
+    url = f"{client.api_host}/api/v0/brain/b1"
+
+    await client.brain.update_async("b1", description=None)
+
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "PATCH", url, json={"description": None}
+    )
+
+    mock_aiohttp_session_instance.request.reset_mock()
+    await client.brain.update_async("b1", name="x")
+
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "PATCH", url, json={"name": "x"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_brain(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(
+        mock_aiohttp_session_instance,
+        202,
+        {"brain": _brain(status="DELETING")},
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.delete_async("b1")
+
+    assert result.status == BrainStatus.DELETING
+    mock_aiohttp_session_instance.request.assert_called_once_with("DELETE", f"{url}/b1")
+
+
+@pytest.mark.asyncio
+async def test_wait_until_ready(client: PerseusClient, mock_aiohttp_session_instance):
+    mock_aiohttp_session_instance.request.side_effect = [
+        _response(200, {"brain": _brain(status="CREATING"), "jobs": []}),
+        _response(200, {"brain": _brain(status="READY"), "jobs": []}),
+    ]
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        result = await client.brain.wait_until_ready_async("b1", polling_interval=1)
+
+    assert result.status == BrainStatus.READY
+    assert mock_aiohttp_session_instance.request.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_wait_until_ready_failed(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brain": _brain(status="FAILED", statusMessage="boom"), "jobs": []},
+    )
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        with pytest.raises(PerseusException, match="boom"):
+            await client.brain.wait_until_ready_async("b1", polling_interval=1)
+
+
+@pytest.mark.asyncio
+async def test_wait_until_ready_timeout(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brain": _brain(status="CREATING"), "jobs": []},
+    )
+
+    with (
+        patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()),
+        patch(
+            "perseus_client.services.brain_service.time",
+            side_effect=itertools.count(0, 100),
+        ),
+    ):
+        with pytest.raises(PerseusException, match="Timeout"):
+            await client.brain.wait_until_ready_async(
+                "b1", polling_interval=1, timeout=10
+            )
+
+
+@pytest.mark.asyncio
+async def test_wait_until_deleted_treats_404_as_done(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    mock_aiohttp_session_instance.request.side_effect = [
+        _response(200, {"brain": _brain(status="DELETING"), "jobs": []}),
+        _response(404, {"message": "Not found"}),
+    ]
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        result = await client.brain.wait_until_deleted_async("b1", polling_interval=1)
+
+    assert result is None
+    assert mock_aiohttp_session_instance.request.call_count == 2
+
+
+def test_parse_brain_with_full_profile():
+    profile = {
+        "syncId": "s1",
+        "generatedAt": "2026-01-01T00:00:00.000Z",
+        "documents": [],
+        "documentCount": 3,
+        "topics": [
+            {
+                "size": 2,
+                "entities": [{"type": "Person", "name": "Ada"}],
+                "summary": "s",
+            }
+        ],
+        "overview": "o",
+    }
+
+    brain = Brain.model_validate(_brain(profile=profile))
+
+    assert brain.profile is not None
+    assert brain.profile.sync_id == "s1"
+    assert brain.profile.document_count == 3
+    assert brain.profile.overview == "o"
+    assert brain.profile.topics[0].size == 2
+    assert brain.profile.topics[0].summary == "s"
+    assert brain.profile.topics[0].entities[0].name == "Ada"
+
+
+def test_parse_brain_profile_without_overview():
+    profile = {
+        "generatedAt": "2026-01-01T00:00:00.000Z",
+        "documents": [],
+        "documentCount": 0,
+        "topics": [],
+    }
+
+    brain = Brain.model_validate(_brain(profile=profile))
+
+    assert brain.profile is not None
+    assert brain.profile.overview is None
+    assert brain.profile.sync_id is None
+
+
+def test_parse_brain_profile_null():
+    brain = Brain.model_validate(_brain(profile=None))
+
+    assert brain.profile is None
+
+
+def test_client_exposes_brain_service(client: PerseusClient):
+    assert isinstance(client.brain, BrainService)
