@@ -483,3 +483,100 @@ def test_interlink_does_not_mutate_on_conflict(interlink_service):
 
     # Both entities should be in the merged graph separately due to conflict
     assert len(merged_graph.entities) == 2
+
+
+# --- Scope and lineage -------------------------------------------------------
+
+def film_graph(n, woman="woman"):
+    """A film with a woman written twice, paid by a brand; the same names in every graph."""
+    def entity(name, type_, label):
+        return Entity(uri=f"ex:{name}{n}", types=[type_], properties={"rdfs:label": LiteralValue(value=label)})
+
+    return KnowledgeGraph(
+        entities=[
+            entity("film", "ex:Film", f"Film {n}"),
+            entity("woman", "ex:Person", woman),
+            entity("woman-bis", "ex:Person", woman),
+            entity("nike", "ex:Brand", "Nike"),
+        ],
+        relations=[
+            Relation(source_uri=f"ex:woman{n}", target_uri=f"ex:film{n}", predicate="ex:in"),
+            Relation(source_uri=f"ex:woman-bis{n}", target_uri=f"ex:film{n}", predicate="ex:in"),
+            Relation(source_uri=f"ex:nike{n}", target_uri=f"ex:film{n}", predicate="ex:pays"),
+        ],
+    )
+
+
+def relations_of(graph):
+    return [(r.source_uri, r.predicate, r.target_uri) for r in graph.relations]
+
+
+def test_lineage_tells_where_each_entity_went(interlink_service):
+    result = interlink_service.interlink_with_lineage(
+        [film_graph(1), film_graph(2)], interlinking_key_uris=["rdfs:label"]
+    )
+    assert result.redirects == [
+        {"ex:film1": "ex:film1", "ex:woman1": "ex:woman1", "ex:woman-bis1": "ex:woman1", "ex:nike1": "ex:nike1"},
+        {"ex:film2": "ex:film2", "ex:woman2": "ex:woman1", "ex:woman-bis2": "ex:woman1", "ex:nike2": "ex:nike1"},
+    ]
+
+
+def test_lineage_of_relations(interlink_service):
+    second = film_graph(2)
+    # Stated by both graphs: the first one's film has the same name.
+    second.entities[0].properties["rdfs:label"] = LiteralValue(value="Film 1")
+    result = interlink_service.interlink_with_lineage(
+        [film_graph(1), second, film_graph(3)], interlinking_key_uris=["rdfs:label"]
+    )
+    assert dict(zip(relations_of(result.graph), result.relation_graphs)) == {
+        ("ex:woman1", "ex:in", "ex:film1"): [0, 1],
+        ("ex:nike1", "ex:pays", "ex:film1"): [0, 1],
+        ("ex:woman1", "ex:in", "ex:film3"): [2],
+        ("ex:nike1", "ex:pays", "ex:film3"): [2],
+    }
+
+
+def test_within_graph_merges_the_duplicates_of_each_graph_only(interlink_service):
+    result = interlink_service.interlink_with_lineage(
+        [film_graph(1), film_graph(2)],
+        interlinking_key_uris=["rdfs:label"],
+        merge_scope="within_graph",
+    )
+    assert [e.uri for e in result.graph.entities] == [
+        "ex:film1", "ex:woman1", "ex:nike1", "ex:film2", "ex:woman2", "ex:nike2",
+    ]
+    assert relations_of(result.graph) == [
+        ("ex:woman1", "ex:in", "ex:film1"), ("ex:nike1", "ex:pays", "ex:film1"),
+        ("ex:woman2", "ex:in", "ex:film2"), ("ex:nike2", "ex:pays", "ex:film2"),
+    ]
+    assert result.redirects[1]["ex:woman-bis2"] == "ex:woman2"
+
+
+def test_without_a_key_only_the_same_uri_merges(interlink_service):
+    result = interlink_service.interlink_with_lineage(
+        [film_graph(1), film_graph(2), film_graph(1)], interlinking_key_uris=[]
+    )
+    assert len(result.graph.entities) == 8
+    assert all(uri == target for r in result.redirects for uri, target in r.items())
+
+
+def test_an_entity_kept_apart_is_its_own_in_the_lineage(interlink_service):
+    other = film_graph(2)
+    other.entities[1].properties["ex:hasName"] = LiteralValue(value="Ann")
+    first = film_graph(1)
+    first.entities[1].properties["ex:hasName"] = LiteralValue(value="Eve")
+    result = interlink_service.interlink_with_lineage(
+        [first, other], interlinking_key_uris=["rdfs:label"], immutable_properties=["ex:hasName"]
+    )
+    assert result.redirects[1]["ex:woman2"] == "ex:woman2"
+    assert ("ex:woman2", "ex:in", "ex:film2") in relations_of(result.graph)
+
+
+def test_unknown_scope_is_refused(interlink_service):
+    with pytest.raises(ValueError, match="merge_scope"):
+        interlink_service.interlink([film_graph(1)], merge_scope="graph")
+
+
+def test_lineage_of_nothing(interlink_service):
+    result = interlink_service.interlink_with_lineage([])
+    assert (result.graph.entities, result.redirects) == ([], [])

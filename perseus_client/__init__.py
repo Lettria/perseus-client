@@ -14,6 +14,7 @@ from .client import PerseusClient
 from .services.build_service import DEFAULT_MAX_CONCURRENCY
 from .exceptions import PerseusException
 from .models import (
+    MergeScope,
     File,
     FileStatus,
     Job,
@@ -132,12 +133,14 @@ def interlink(
     interlinking_key_uris: List[str] = ["http://www.w3.org/2000/01/rdf-schema#label"],
     immutable_properties: Optional[List[str]] = None,
     merge_properties_on_conflict: bool = False,
+    merge_scope: MergeScope = "all",
 ) -> KnowledgeGraph:
     return _get_client().interlink(
         kbs=kbs,
         interlinking_key_uris=interlinking_key_uris,
         immutable_properties=immutable_properties,
         merge_properties_on_conflict=merge_properties_on_conflict,
+        merge_scope=merge_scope,
     )
 
 
@@ -323,6 +326,7 @@ async def interlink_async(
     interlinking_key_uris: List[str] = ["http://www.w3.org/2000/01/rdf-schema#label"],
     immutable_properties: Optional[List[str]] = None,
     merge_properties_on_conflict: bool = False,
+    merge_scope: MergeScope = "all",
 ) -> KnowledgeGraph:
     async with PerseusClient() as client:
         return await client.interlink_async(
@@ -330,6 +334,7 @@ async def interlink_async(
             interlinking_key_uris=interlinking_key_uris,
             immutable_properties=immutable_properties,
             merge_properties_on_conflict=merge_properties_on_conflict,
+            merge_scope=merge_scope,
         )
 
 

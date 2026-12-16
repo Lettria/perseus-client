@@ -330,6 +330,7 @@ def interlink(
     interlinking_key_uris: List[str] = ["http://www.w3.org/2000/01/rdf-schema#label"],
     immutable_properties: Optional[List[str]] = None,
     merge_properties_on_conflict: bool = False,
+    merge_scope: Literal["all", "within_graph"] = "all",
 ) -> "KnowledgeGraph":
 ```
 
@@ -341,6 +342,9 @@ Merges multiple `KnowledgeGraph` objects into a single one based on a linking ke
 | `interlinking_key_uris`        | `List[str]`            | The URI of the property to use for linking entities (e.g., `rdfs:label`).                                                                                                                                                                 | `["http://www.w3.org/2000/01/rdf-schema#label"]` |
 | `immutable_properties`         | `Optional[List[str]]`  | A list of property URIs (e.g., `"http://purl.org/dc/elements/1.1/title"` or `"hasJobTitle"`) that, if their values conflict between entities, will prevent those entities from being merged. Instead, separate entities will be retained. | `None`                                           |
 | `merge_properties_on_conflict` | `bool`                 | If `True`, merges properties when a conflict occurs. Otherwise, keeps the first one.                                                                                                                                                      | `False`                                          |
+| `merge_scope`                  | `Literal`              | `"all"` merges the entities of every graph together. `"within_graph"` merges duplicates inside each graph only, never an entity of one graph with one of another. The result is a single graph either way.                                  | `"all"`                                          |
+
+To know where each entity went, use the service directly: `InterlinkService().interlink_with_lineage(kbs, ...)` takes the same parameters and returns an `InterlinkResult` with the merged `graph` and `redirects`, one dictionary per input graph, from each entity's URI to its URI in the merged graph (the same one when it was not merged), and `relation_graphs`, the indexes of the input graphs that state each relation of the merged graph.
 
 ## 📂 Examples
 

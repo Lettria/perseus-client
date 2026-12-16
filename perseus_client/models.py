@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import Enum
 import logging
 import os
-from typing import Optional, List, Dict, Any, TYPE_CHECKING
+from typing import Optional, List, Dict, Any, Literal, TYPE_CHECKING
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,11 @@ class LiteralValue(BaseModel):
 
     value: Any
     datatype: Optional[str] = None
+
+
+# Which entities `interlink` may merge: those of all the graphs together, or only
+# duplicates inside each graph.
+MergeScope = Literal["all", "within_graph"]
 
 
 class Entity(BaseModel):
@@ -228,6 +233,7 @@ class KnowledgeGraph(BaseModel):
         ],
         immutable_properties: Optional[List[str]] = None,
         merge_properties_on_conflict: bool = False,
+        merge_scope: MergeScope = "all",
     ) -> "KnowledgeGraph":
         if not kbs:
             return KnowledgeGraph()
@@ -244,6 +250,7 @@ class KnowledgeGraph(BaseModel):
             interlinking_key_uris,
             immutable_properties,
             merge_properties_on_conflict,
+            merge_scope=merge_scope,
         )
 
         # Inject services into the newly created graph
@@ -275,6 +282,15 @@ class KnowledgeGraph(BaseModel):
             }
         )
 
+class InterlinkResult(BaseModel):
+    """A merged graph, and where its entities and relations come from."""
+
+    graph: KnowledgeGraph
+    # redirects[i]: for input graph i, each entity's URI -> its URI in `graph`
+    # (the same one when the entity was not merged into another).
+    redirects: List[Dict[str, str]] = Field(default_factory=list)
+    # relation_graphs[j]: the input graphs (their indexes) that state graph.relations[j].
+    relation_graphs: List[List[int]] = Field(default_factory=list)
 
 
 class FileStatus(str, Enum):

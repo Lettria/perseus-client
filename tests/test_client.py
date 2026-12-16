@@ -69,6 +69,7 @@ async def test_interlink_async(client: PerseusClient):
             interlinking_key_uris=["http://www.w3.org/2000/01/rdf-schema#label"],
             immutable_properties=None,
             merge_properties_on_conflict=False,
+            merge_scope="all",
         )
 
 
