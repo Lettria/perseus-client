@@ -9,6 +9,9 @@ from perseus_client.models import (
     Brain,
     BrainContainer,
     BrainFindResult,
+    BrainJob,
+    BrainJobSource,
+    BrainJobsResponse,
     BrainJobStatus,
     BrainMetrics,
     BrainMetricsRange,
@@ -447,3 +450,233 @@ async def test_get_metrics_502(client: PerseusClient, mock_aiohttp_session_insta
         await client.brain.get_metrics_async("b1")
 
     assert exc.value.status_code == 502
+
+
+def _brain_job(**overrides) -> dict:
+    data = {
+        "id": "bj1",
+        "brainId": "b1",
+        "jobId": "j1",
+        "status": "INDEXED",
+        "statusMessage": None,
+        "source": "USER",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+    }
+    data.update(overrides)
+    return data
+
+
+@pytest.mark.asyncio
+async def test_list_jobs(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {
+            "brainJobs": [_brain_job()],
+            "followedProjectIds": ["p1"],
+            "batchJobId": None,
+        },
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.list_jobs_async("b1")
+
+    assert isinstance(result, BrainJobsResponse)
+    assert result.brain_jobs[0].source == BrainJobSource.USER
+    assert result.brain_jobs[0].status == BrainJobStatus.INDEXED
+    assert result.followed_project_ids == ["p1"]
+    assert result.batch_job_id is None
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "GET", f"{url}/b1/jobs"
+    )
+
+
+@pytest.mark.asyncio
+async def test_attach_job_wrapped(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brainJob": _brain_job(status="PENDING")},
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.attach_job_async("b1", "j1")
+
+    assert isinstance(result, BrainJob)
+    assert result.status == BrainJobStatus.PENDING
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST", f"{url}/b1/jobs", json={"jobId": "j1"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_attach_job_409(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(mock_aiohttp_session_instance, 409, {"message": "Brain is not READY"})
+
+    with pytest.raises(APIException) as exc:
+        await client.brain.attach_job_async("b1", "j1")
+
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_detach_job_wrapped(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(
+        mock_aiohttp_session_instance,
+        202,
+        {"brainJob": _brain_job(status="REMOVING")},
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.detach_job_async("b1", "j1")
+
+    assert result.status == BrainJobStatus.REMOVING
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "DELETE", f"{url}/b1/jobs/j1"
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_jobs_omits_none(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {
+            "brainJobs": [_brain_job(status="PENDING")],
+            "followedProjectIds": [],
+            "batchJobId": "batch1",
+        },
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.update_jobs_async("b1", add=["j1"], remove=[])
+
+    assert isinstance(result, BrainJobsResponse)
+    assert result.batch_job_id == "batch1"
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "PATCH", f"{url}/b1/jobs", json={"add": ["j1"]}
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_jobs_full_body(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brainJobs": [], "followedProjectIds": [], "batchJobId": None},
+    )
+    url = f"{client.api_host}/api/v0/brain"
+
+    await client.brain.update_jobs_async(
+        "b1", add=["j1"], remove=["j2"], follow=["p1"], unfollow=["p2"]
+    )
+
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "PATCH",
+        f"{url}/b1/jobs",
+        json={"add": ["j1"], "remove": ["j2"], "follow": ["p1"], "unfollow": ["p2"]},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"add": ["j"] * 501},
+        {"follow": ["p"] * 51},
+        {"add": ["j1"], "remove": ["j1"]},
+        {"follow": ["p1"], "unfollow": ["p1"]},
+    ],
+)
+async def test_update_jobs_validation(
+    client: PerseusClient, mock_aiohttp_session_instance, kwargs
+):
+    with pytest.raises(PerseusException):
+        await client.brain.update_jobs_async("b1", **kwargs)
+
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_wait_for_sync_success(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    mock_aiohttp_session_instance.request.side_effect = [
+        _response(
+            200,
+            {
+                "brain": _brain(status="READY"),
+                "jobs": [{"jobId": "j1", "status": "INDEXING", "statusMessage": None}],
+            },
+        ),
+        _response(
+            200,
+            {
+                "brain": _brain(status="UPDATING"),
+                "jobs": [
+                    {"jobId": "j1", "status": "INDEXED", "statusMessage": None},
+                    {"jobId": "j2", "status": "REMOVING", "statusMessage": None},
+                ],
+            },
+        ),
+        _response(
+            200,
+            {
+                "brain": _brain(status="READY"),
+                "jobs": [{"jobId": "j1", "status": "INDEXED", "statusMessage": None}],
+            },
+        ),
+    ]
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        result = await client.brain.wait_for_sync_async("b1", polling_interval=1)
+
+    assert result.brain.status == BrainStatus.READY
+    assert mock_aiohttp_session_instance.request.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_wait_for_sync_failed_job(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {
+            "brain": _brain(status="READY"),
+            "jobs": [{"jobId": "j2", "status": "FAILED", "statusMessage": "bad graph"}],
+        },
+    )
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        with pytest.raises(PerseusException, match="bad graph"):
+            await client.brain.wait_for_sync_async("b1", polling_interval=1)
+
+
+@pytest.mark.asyncio
+async def test_wait_for_sync_timeout(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {
+            "brain": _brain(status="READY"),
+            "jobs": [{"jobId": "j1", "status": "INDEXING", "statusMessage": None}],
+        },
+    )
+
+    with (
+        patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()),
+        patch(
+            "perseus_client.services.brain_service.time",
+            side_effect=itertools.count(0, 100),
+        ),
+    ):
+        with pytest.raises(PerseusException, match="Timeout"):
+            await client.brain.wait_for_sync_async("b1", polling_interval=1, timeout=10)

@@ -482,6 +482,38 @@ class BrainStatusResponse(BaseModel):
     jobs: List[BrainJobStatusEntry]
 
 
+class BrainJobSource(str, Enum):
+    """How a job was attached to a brain."""
+
+    USER = "USER"
+    PROJECT = "PROJECT"
+
+
+class BrainJob(BaseModel):
+    """A job attached to a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    id: str
+    brain_id: str
+    job_id: str
+    status: BrainJobStatus
+    status_message: Optional[str] = None
+    source: BrainJobSource
+    created_at: datetime
+    updated_at: datetime
+
+
+class BrainJobsResponse(BaseModel):
+    """Jobs attached to a brain, in attach order, and the followed projects."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    brain_jobs: List[BrainJob]
+    followed_project_ids: List[str]
+    batch_job_id: Optional[str] = None
+
+
 class BrainFindResult(BaseModel):
     """Result of a brain search."""
 

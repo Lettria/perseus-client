@@ -8,6 +8,9 @@ from .build_service import _NOT_PROVIDED
 from ..models import (
     Brain,
     BrainFindResult,
+    BrainJob,
+    BrainJobsResponse,
+    BrainJobStatus,
     BrainMetrics,
     BrainMetricsRange,
     BrainSize,
@@ -117,6 +120,51 @@ class BrainService(BaseService):
         """Get CPU, memory and running-task metrics of the brain containers.
         Raises APIException with status_code 502 when AWS metrics are unreadable."""
         return self._loop.run_until_complete(self.get_metrics_async(brain_id, range))
+
+    def list_jobs(self, brain_id: str) -> BrainJobsResponse:
+        """List the jobs attached to a brain, in attach order, and the followed project ids."""
+        return self._loop.run_until_complete(self.list_jobs_async(brain_id))
+
+    def attach_job(self, brain_id: str, job_id: str) -> BrainJob:
+        """Attach a graph (job) to a brain. Idempotent; re-attaching a FAILED job retries it.
+        Only succeeded text-to-graph jobs of the same workspace (APIException 400/404 otherwise).
+        The brain must be READY and the job must not be REMOVING (APIException 409 otherwise).
+        Does not wait: call wait_for_sync afterwards."""
+        return self._loop.run_until_complete(self.attach_job_async(brain_id, job_id))
+
+    def detach_job(self, brain_id: str, job_id: str) -> BrainJob:
+        """Detach a graph (job) from a brain; it moves to REMOVING. A graph added through a followed
+        project cannot be detached one by one (APIException 400): unfollow the project instead.
+        Does not wait: call wait_for_sync afterwards."""
+        return self._loop.run_until_complete(self.detach_job_async(brain_id, job_id))
+
+    def update_jobs(
+        self,
+        brain_id: str,
+        add: Optional[List[str]] = None,
+        remove: Optional[List[str]] = None,
+        follow: Optional[List[str]] = None,
+        unfollow: Optional[List[str]] = None,
+    ) -> BrainJobsResponse:
+        """Add/remove jobs and follow/unfollow projects in one call; one sync per change.
+        Limits: 500 job ids per add/remove, 50 project ids per follow/unfollow, no id in both lists
+        (PerseusException before any request). batch_job_id is None when nothing changed or a sync is
+        already running. Does not wait: call wait_for_sync afterwards."""
+        return self._loop.run_until_complete(
+            self.update_jobs_async(brain_id, add, remove, follow, unfollow)
+        )
+
+    def wait_for_sync(
+        self,
+        brain_id: str,
+        polling_interval: int = 5,
+        timeout: int = 3600,
+    ) -> BrainStatusResponse:
+        """Wait until the brain is READY and no attached job is PENDING, INDEXING or REMOVING.
+        Raises PerseusException listing FAILED jobs, when the brain FAILED, or on timeout (wall-clock seconds)."""
+        return self._loop.run_until_complete(
+            self.wait_for_sync_async(brain_id, polling_interval, timeout)
+        )
 
     async def create_async(
         self,
@@ -252,3 +300,105 @@ class BrainService(BaseService):
             params={"range": BrainMetricsRange(range).value},
         )
         return BrainMetrics.model_validate(response)
+
+    async def list_jobs_async(self, brain_id: str) -> BrainJobsResponse:
+        """List the jobs attached to a brain, in attach order, and the followed project ids."""
+        response = await self._request("GET", f"/api/v0/brain/{brain_id}/jobs")
+        return BrainJobsResponse.model_validate(response)
+
+    async def attach_job_async(self, brain_id: str, job_id: str) -> BrainJob:
+        """Attach a graph (job) to a brain. Idempotent; re-attaching a FAILED job retries it.
+        Only succeeded text-to-graph jobs of the same workspace (APIException 400/404 otherwise).
+        The brain must be READY and the job must not be REMOVING (APIException 409 otherwise).
+        Does not wait: call wait_for_sync afterwards."""
+        response = await self._request(
+            "POST", f"/api/v0/brain/{brain_id}/jobs", json={"jobId": job_id}
+        )
+        logger.debug(f"Attached job {job_id} to brain {brain_id}.")
+        return BrainJob.model_validate(response["brainJob"])
+
+    async def detach_job_async(self, brain_id: str, job_id: str) -> BrainJob:
+        """Detach a graph (job) from a brain; it moves to REMOVING. A graph added through a followed
+        project cannot be detached one by one (APIException 400): unfollow the project instead.
+        Does not wait: call wait_for_sync afterwards."""
+        response = await self._request(
+            "DELETE", f"/api/v0/brain/{brain_id}/jobs/{job_id}"
+        )
+        logger.debug(f"Detaching job {job_id} from brain {brain_id}.")
+        return BrainJob.model_validate(response["brainJob"])
+
+    async def update_jobs_async(
+        self,
+        brain_id: str,
+        add: Optional[List[str]] = None,
+        remove: Optional[List[str]] = None,
+        follow: Optional[List[str]] = None,
+        unfollow: Optional[List[str]] = None,
+    ) -> BrainJobsResponse:
+        """Add/remove jobs and follow/unfollow projects in one call; one sync per change.
+        Limits: 500 job ids per add/remove, 50 project ids per follow/unfollow, no id in both lists
+        (PerseusException before any request). batch_job_id is None when nothing changed or a sync is
+        already running. Does not wait: call wait_for_sync afterwards."""
+        if len(add or []) > 500 or len(remove or []) > 500:
+            raise PerseusException("At most 500 job ids per add or remove.")
+        if len(follow or []) > 50 or len(unfollow or []) > 50:
+            raise PerseusException("At most 50 project ids per follow or unfollow.")
+        both_jobs = set(add or []) & set(remove or [])
+        if both_jobs:
+            raise PerseusException(
+                f"Job ids in both add and remove: {', '.join(sorted(both_jobs))}"
+            )
+        both_projects = set(follow or []) & set(unfollow or [])
+        if both_projects:
+            raise PerseusException(
+                f"Project ids in both follow and unfollow: {', '.join(sorted(both_projects))}"
+            )
+        candidates = {
+            "add": add,
+            "remove": remove,
+            "follow": follow,
+            "unfollow": unfollow,
+        }
+        body = {k: v for k, v in candidates.items() if v}
+        response = await self._request(
+            "PATCH", f"/api/v0/brain/{brain_id}/jobs", json=body
+        )
+        logger.debug(f"Updated jobs of brain {brain_id}.")
+        return BrainJobsResponse.model_validate(response)
+
+    async def wait_for_sync_async(
+        self,
+        brain_id: str,
+        polling_interval: int = 5,
+        timeout: int = 3600,
+    ) -> BrainStatusResponse:
+        """Wait until the brain is READY and no attached job is PENDING, INDEXING or REMOVING.
+        Raises PerseusException listing FAILED jobs, when the brain FAILED, or on timeout (wall-clock seconds)."""
+        start_time = time()
+        busy = (
+            BrainJobStatus.PENDING,
+            BrainJobStatus.INDEXING,
+            BrainJobStatus.REMOVING,
+        )
+        while True:
+            status = await self.get_status_async(brain_id)
+            brain = status.brain
+            if brain.status == BrainStatus.FAILED:
+                raise PerseusException(
+                    f"Brain {brain_id} failed: {brain.status_message}"
+                )
+            if brain.status == BrainStatus.READY and not any(
+                j.status in busy for j in status.jobs
+            ):
+                failed = [j for j in status.jobs if j.status == BrainJobStatus.FAILED]
+                if failed:
+                    details = ", ".join(
+                        f"{j.job_id}: {j.status_message}" for j in failed
+                    )
+                    raise PerseusException(
+                        f"Brain {brain_id} sync failed for jobs {details}"
+                    )
+                return status
+            if time() - start_time > timeout:
+                raise PerseusException(f"Timeout reached for brain {brain_id} sync")
+            await asyncio.sleep(polling_interval)
