@@ -214,10 +214,13 @@ async def test_get_status_404(client: PerseusClient, mock_aiohttp_session_instan
 async def test_update_null_and_omitted_keys(
     client: PerseusClient, mock_aiohttp_session_instance
 ):
-    _set_single(mock_aiohttp_session_instance, 200, {"brain": _brain()})
+    # PATCH returns the bare brain, not wrapped like create and delete
+    _set_single(mock_aiohttp_session_instance, 200, _brain(name="renamed"))
     url = f"{client.api_host}/api/v0/brain/b1"
 
-    await client.brain.update_async("b1", description=None)
+    result = await client.brain.update_async("b1", description=None)
+
+    assert result.name == "renamed"
 
     mock_aiohttp_session_instance.request.assert_called_once_with(
         "PATCH", url, json={"description": None}

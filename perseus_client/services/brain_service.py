@@ -185,7 +185,7 @@ class BrainService(BaseService):
         body = {k: v for k, v in candidates.items() if v is not _NOT_PROVIDED}
         response = await self._request("PATCH", f"/api/v0/brain/{brain_id}", json=body)
         logger.debug(f"Updated brain {brain_id}.")
-        return Brain.model_validate(response["brain"])
+        return Brain.model_validate(response)
 
     async def delete_async(self, brain_id: str) -> Brain:
         """Delete a brain. Irreversible: the brain moves to DELETING."""
