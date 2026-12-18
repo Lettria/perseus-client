@@ -490,3 +490,79 @@ class BrainFindResult(BaseModel):
     brains: List[BrainSummary]
     count: int
     can_use_brains: bool
+
+
+class BrainMetricsRange(str, Enum):
+    """Time range for brain metrics."""
+
+    HOUR = "1h"
+    SIX_HOURS = "6h"
+    DAY = "24h"
+    WEEK = "7d"
+
+
+class BrainContainer(str, Enum):
+    """Container of a brain stack."""
+
+    NEO4J = "neo4j"
+    QDRANT = "qdrant"
+    RETRIEVAL = "retrieval"
+
+
+class BrainUpgradeOutcome(str, Enum):
+    """Outcome of a brain upgrade request."""
+
+    STARTED = "started"
+    REBUILDING = "rebuilding"
+    UNCHANGED = "unchanged"
+
+
+class BrainUpgradeResponse(BaseModel):
+    """Response of a brain upgrade request."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    outcome: BrainUpgradeOutcome
+
+
+class BrainMetricPoint(BaseModel):
+    """A metric sample. time is a ms epoch."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    time: int
+    value: float
+
+
+class BrainContainerSeries(BaseModel):
+    """Metric series of a container. CPU in units (1024 = 1 vCPU), memory in MiB.
+    running_tasks holds one point (1 up, 0 down) and may be empty."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    cpu_used: List[BrainMetricPoint]
+    cpu_reserved: List[BrainMetricPoint]
+    memory_used: List[BrainMetricPoint]
+    memory_reserved: List[BrainMetricPoint]
+    running_tasks: List[BrainMetricPoint]
+
+
+class BrainContainerMetrics(BaseModel):
+    """Metrics of one container of a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    container: BrainContainer
+    series: BrainContainerSeries
+
+
+class BrainMetrics(BaseModel):
+    """Usage metrics of a brain. from_ and to are ms epochs."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    range: BrainMetricsRange
+    period_seconds: int
+    from_: int = Field(alias="from")
+    to: int
+    containers: List[BrainContainerMetrics]

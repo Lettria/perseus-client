@@ -5,7 +5,16 @@ import pytest
 
 from perseus_client.client import PerseusClient
 from perseus_client.exceptions import APIException, PerseusException
-from perseus_client.models import Brain, BrainFindResult, BrainJobStatus, BrainStatus
+from perseus_client.models import (
+    Brain,
+    BrainContainer,
+    BrainFindResult,
+    BrainJobStatus,
+    BrainMetrics,
+    BrainMetricsRange,
+    BrainStatus,
+    BrainUpgradeOutcome,
+)
 from perseus_client.services.brain_service import BrainService
 
 
@@ -44,6 +53,24 @@ def _set_single(mock_session, status: int, payload: dict) -> None:
         payload
     )
     mock_session.request.return_value.__aenter__.return_value.status = status
+
+
+def _metrics(range_: str = "1h") -> dict:
+    point = {"time": 1700000000000, "value": 256.0}
+    series = {
+        "cpuUsed": [point],
+        "cpuReserved": [point],
+        "memoryUsed": [point],
+        "memoryReserved": [point],
+        "runningTasks": [],
+    }
+    return {
+        "range": range_,
+        "periodSeconds": 60,
+        "from": 1699996400000,
+        "to": 1700000000000,
+        "containers": [{"container": "neo4j", "series": series}],
+    }
 
 
 @pytest.mark.asyncio
@@ -337,3 +364,83 @@ def test_parse_brain_profile_null():
 
 def test_client_exposes_brain_service(client: PerseusClient):
     assert isinstance(client.brain, BrainService)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["started", "rebuilding", "unchanged"])
+async def test_upgrade(client: PerseusClient, mock_aiohttp_session_instance, value):
+    _set_single(mock_aiohttp_session_instance, 200, {"outcome": value})
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.upgrade_async("b1")
+
+    assert result.outcome == BrainUpgradeOutcome(value)
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST", f"{url}/b1/upgrade"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        "The Brain is busy: update it once it is ready and no sync is running.",
+        "The Brain is already up to date.",
+    ],
+)
+async def test_upgrade_409(
+    client: PerseusClient, mock_aiohttp_session_instance, message
+):
+    _set_single(mock_aiohttp_session_instance, 409, {"message": message})
+
+    with pytest.raises(APIException) as exc:
+        await client.brain.upgrade_async("b1")
+
+    assert exc.value.status_code == 409
+    assert exc.value.message == message
+
+
+@pytest.mark.asyncio
+async def test_get_metrics_default_range(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(mock_aiohttp_session_instance, 200, _metrics())
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.get_metrics_async("b1")
+
+    assert isinstance(result, BrainMetrics)
+    assert result.range == BrainMetricsRange.HOUR
+    assert result.period_seconds == 60
+    assert result.from_ == 1699996400000
+    assert result.containers[0].container == BrainContainer.NEO4J
+    assert result.containers[0].series.cpu_used[0].value == 256.0
+    assert result.containers[0].series.running_tasks == []
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "GET", f"{url}/b1/metrics", params={"range": "1h"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_metrics_explicit_range(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(mock_aiohttp_session_instance, 200, _metrics("7d"))
+    url = f"{client.api_host}/api/v0/brain"
+
+    result = await client.brain.get_metrics_async("b1", BrainMetricsRange.WEEK)
+
+    assert result.range == BrainMetricsRange.WEEK
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "GET", f"{url}/b1/metrics", params={"range": "7d"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_metrics_502(client: PerseusClient, mock_aiohttp_session_instance):
+    _set_single(mock_aiohttp_session_instance, 502, {"message": "Metrics unavailable"})
+
+    with pytest.raises(APIException) as exc:
+        await client.brain.get_metrics_async("b1")
+
+    assert exc.value.status_code == 502

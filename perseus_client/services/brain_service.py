@@ -8,9 +8,12 @@ from .build_service import _NOT_PROVIDED
 from ..models import (
     Brain,
     BrainFindResult,
+    BrainMetrics,
+    BrainMetricsRange,
     BrainSize,
     BrainStatus,
     BrainStatusResponse,
+    BrainUpgradeResponse,
 )
 from ..exceptions import APIException, PerseusException
 
@@ -101,6 +104,19 @@ class BrainService(BaseService):
         return self._loop.run_until_complete(
             self.wait_until_deleted_async(brain_id, polling_interval, timeout)
         )
+
+    def upgrade(self, brain_id: str) -> BrainUpgradeResponse:
+        """Upgrade a brain to the latest engine. May rebuild the brain: retrieval is
+        unavailable while REBUILDING. Does not wait: call wait_until_ready afterwards.
+        Raises APIException with status_code 409 when the brain is busy or already up to date."""
+        return self._loop.run_until_complete(self.upgrade_async(brain_id))
+
+    def get_metrics(
+        self, brain_id: str, range: BrainMetricsRange | str = BrainMetricsRange.HOUR
+    ) -> BrainMetrics:
+        """Get CPU, memory and running-task metrics of the brain containers.
+        Raises APIException with status_code 502 when AWS metrics are unreadable."""
+        return self._loop.run_until_complete(self.get_metrics_async(brain_id, range))
 
     async def create_async(
         self,
@@ -216,3 +232,23 @@ class BrainService(BaseService):
             if time() - start_time > timeout:
                 raise PerseusException(f"Timeout reached for brain {brain_id} deletion")
             await asyncio.sleep(polling_interval)
+
+    async def upgrade_async(self, brain_id: str) -> BrainUpgradeResponse:
+        """Upgrade a brain to the latest engine. May rebuild the brain: retrieval is
+        unavailable while REBUILDING. Does not wait: call wait_until_ready afterwards.
+        Raises APIException with status_code 409 when the brain is busy or already up to date."""
+        response = await self._request("POST", f"/api/v0/brain/{brain_id}/upgrade")
+        logger.debug(f"Upgrade requested for brain {brain_id}.")
+        return BrainUpgradeResponse.model_validate(response)
+
+    async def get_metrics_async(
+        self, brain_id: str, range: BrainMetricsRange | str = BrainMetricsRange.HOUR
+    ) -> BrainMetrics:
+        """Get CPU, memory and running-task metrics of the brain containers.
+        Raises APIException with status_code 502 when AWS metrics are unreadable."""
+        response = await self._request(
+            "GET",
+            f"/api/v0/brain/{brain_id}/metrics",
+            params={"range": BrainMetricsRange(range).value},
+        )
+        return BrainMetrics.model_validate(response)
