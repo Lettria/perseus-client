@@ -105,10 +105,20 @@ class TTLService:
                         )
                     )
             elif isinstance(o, Literal):
-                entities[subject_uri].properties[predicate_uri] = LiteralValue(
-                    value=str(o),
-                    datatype=str(o.datatype) if o.datatype else None,
-                )
+                datatype = str(o.datatype) if o.datatype else None
+                existing = entities[subject_uri].properties.get(predicate_uri)
+                if existing is None:
+                    entities[subject_uri].properties[predicate_uri] = LiteralValue(
+                        value=str(o),
+                        datatype=datatype,
+                    )
+                elif existing.datatype == datatype:
+                    # A repeated property keeps every value, as a list (the shape
+                    # to_ttl and the interlink merge already use).
+                    if not isinstance(existing.value, list):
+                        existing.value = [existing.value]
+                    if str(o) not in existing.value:
+                        existing.value.append(str(o))
 
         document = Document(id=str(uuid.uuid4()), content=ttl_content, metadata={})
 

@@ -261,3 +261,21 @@ def test_knowledge_graph_to_cypher_statements_with_semicolon():
     assert len(statements) == 2
     assert "Smith; John" in statements[0]
     assert "bob" in statements[1]
+
+
+def test_to_cql_coerces_each_value_of_a_typed_list(cql_service):
+    kg = KnowledgeGraph(
+        entities=[
+            Entity(
+                uri="ex:Company1",
+                properties={
+                    "ex:foundedYear": LiteralValue(
+                        value=["1909", "1957"],
+                        datatype="http://www.w3.org/2001/XMLSchema#integer",
+                    )
+                },
+            )
+        ],
+        namespaces={"ex": "http://example.org/"},
+    )
+    assert "[1909, 1957]" in cql_service.to_cql(kg)

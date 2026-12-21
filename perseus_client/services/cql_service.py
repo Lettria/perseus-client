@@ -65,6 +65,12 @@ def coerce_literal(literal: LiteralValue) -> Any:
     value = literal.value
     datatype = literal.datatype
 
+    if isinstance(value, list):
+        return [
+            coerce_literal(LiteralValue(value=item, datatype=datatype))
+            for item in value
+        ]
+
     if datatype is None or not isinstance(value, str):
         return value
 
