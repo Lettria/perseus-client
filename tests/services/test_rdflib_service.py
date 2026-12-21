@@ -114,3 +114,22 @@ def test_knowledge_graph_to_rdflib_relation_with_properties():
     prop_predicate = URIRef("http://example.com/since")
     prop_value = Literal("2020-01-01", datatype=XSD.date)
     assert (subject, prop_predicate, prop_value) in g
+
+
+def test_knowledge_graph_to_rdflib_with_list_value():
+    kg = KnowledgeGraph(
+        entities=[
+            Entity(
+                uri="http://example.com/person/1",
+                properties={
+                    "http://example.com/hobby": LiteralValue(
+                        value=["reading", "coding"]
+                    )
+                },
+            )
+        ]
+    )
+    g = RDFLibService().to_rdflib(kg)
+    person = URIRef("http://example.com/person/1")
+    hobbies = set(g.objects(person, URIRef("http://example.com/hobby")))
+    assert hobbies == {Literal("reading"), Literal("coding")}
