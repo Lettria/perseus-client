@@ -17,6 +17,8 @@ from ..models import (
     BrainStatus,
     BrainStatusResponse,
     BrainUpgradeResponse,
+    RetrievalConfig,
+    RetrievalConfigResponse,
 )
 from ..exceptions import APIException, PerseusException
 
@@ -164,6 +166,26 @@ class BrainService(BaseService):
         Raises PerseusException listing FAILED jobs, when the brain FAILED, or on timeout (wall-clock seconds)."""
         return self._loop.run_until_complete(
             self.wait_for_sync_async(brain_id, polling_interval, timeout)
+        )
+
+    def get_retrieval_config(self, brain_id: str) -> RetrievalConfigResponse:
+        """Get the saved retrieval config of a brain (only overridden fields set) and the server defaults."""
+        return self._loop.run_until_complete(self.get_retrieval_config_async(brain_id))
+
+    def set_retrieval_config(
+        self, brain_id: str, config: RetrievalConfig | Dict[str, Any]
+    ) -> RetrievalConfigResponse:
+        """Update the saved retrieval config. Only fields set on config change; a field set to None
+        resets it to the server default. Bounds are checked client-side (pydantic.ValidationError).
+        Needs edit rights (APIException 403)."""
+        return self._loop.run_until_complete(
+            self.set_retrieval_config_async(brain_id, config)
+        )
+
+    def reset_retrieval_config(self, brain_id: str) -> RetrievalConfigResponse:
+        """Reset the saved retrieval config to the server defaults. Needs edit rights (APIException 403)."""
+        return self._loop.run_until_complete(
+            self.reset_retrieval_config_async(brain_id)
         )
 
     async def create_async(
@@ -402,3 +424,38 @@ class BrainService(BaseService):
             if time() - start_time > timeout:
                 raise PerseusException(f"Timeout reached for brain {brain_id} sync")
             await asyncio.sleep(polling_interval)
+
+    async def get_retrieval_config_async(
+        self, brain_id: str
+    ) -> RetrievalConfigResponse:
+        """Get the saved retrieval config of a brain (only overridden fields set) and the server defaults."""
+        response = await self._request(
+            "GET", f"/api/v0/brain/{brain_id}/retrieval-config"
+        )
+        return RetrievalConfigResponse.model_validate(response)
+
+    async def set_retrieval_config_async(
+        self, brain_id: str, config: RetrievalConfig | Dict[str, Any]
+    ) -> RetrievalConfigResponse:
+        """Update the saved retrieval config. Only fields set on config change; a field set to None
+        resets it to the server default. Bounds are checked client-side (pydantic.ValidationError).
+        Needs edit rights (APIException 403)."""
+        if isinstance(config, dict):
+            config = RetrievalConfig.model_validate(config)
+        # exclude_unset: explicit None stays and goes out as null (server resets that field)
+        body = config.model_dump(exclude_unset=True, mode="json")
+        response = await self._request(
+            "PATCH", f"/api/v0/brain/{brain_id}/retrieval-config", json=body
+        )
+        logger.debug(f"Updated retrieval config of brain {brain_id}.")
+        return RetrievalConfigResponse.model_validate(response)
+
+    async def reset_retrieval_config_async(
+        self, brain_id: str
+    ) -> RetrievalConfigResponse:
+        """Reset the saved retrieval config to the server defaults. Needs edit rights (APIException 403)."""
+        response = await self._request(
+            "DELETE", f"/api/v0/brain/{brain_id}/retrieval-config"
+        )
+        logger.debug(f"Reset retrieval config of brain {brain_id}.")
+        return RetrievalConfigResponse.model_validate(response)

@@ -2,6 +2,7 @@ import itertools
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from perseus_client.client import PerseusClient
 from perseus_client.exceptions import APIException, PerseusException
@@ -17,6 +18,9 @@ from perseus_client.models import (
     BrainMetricsRange,
     BrainStatus,
     BrainUpgradeOutcome,
+    Nl2CypherConfig,
+    RetrievalConfig,
+    RetrievalConfigResponse,
 )
 from perseus_client.services.brain_service import BrainService
 
@@ -687,3 +691,146 @@ async def test_wait_for_sync_timeout(
     ):
         with pytest.raises(PerseusException, match="Timeout"):
             await client.brain.wait_for_sync_async("b1", polling_interval=1, timeout=10)
+
+
+def _rc_response(saved: dict | None = None) -> dict:
+    defaults = {
+        "max_hops": 1,
+        "max_seed_nodes": 10,
+        "nl2cypher_mode": "seed_nodes",
+        "nl2cypher_config": {"top_k_schema": 10, "max_queries": 3, "result_limit": 50},
+    }
+    return {"saved": saved or {}, "defaults": defaults}
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("max_communities", 0),
+        ("max_communities", 21),
+        ("max_seed_nodes", 101),
+        ("max_hops", 4),
+        ("community_score_threshold", 1.1),
+        ("node_score_threshold", -0.1),
+        ("community_expansion_limit", 201),
+        ("max_targets", 0),
+        ("max_targets", 51),
+        ("target_max_hops", 6),
+        ("target_min_seed_score", 1.5),
+        ("target_distance_decay", 0.01),
+        ("allowed_rel_types", ["x"] * 101),
+        ("denied_rel_types", ["a" * 101]),
+        ("target_types", ["x"] * 21),
+        ("target_types", ["a" * 201]),
+    ],
+)
+def test_retrieval_config_bounds(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        RetrievalConfig(**{field: value})
+
+
+def test_nl2cypher_config_bounds() -> None:
+    with pytest.raises(ValidationError):
+        Nl2CypherConfig(max_queries=6)
+    with pytest.raises(ValidationError):
+        RetrievalConfig(nl2cypher_config={"top_k_schema": 0})
+
+
+def test_retrieval_config_bad_mode() -> None:
+    with pytest.raises(ValidationError):
+        RetrievalConfig(nl2cypher_mode="other")
+    assert RetrievalConfig(nl2cypher_mode="freeform").nl2cypher_mode == "freeform"
+
+
+def test_retrieval_config_dump_excludes_unset() -> None:
+    config = RetrievalConfig(
+        max_hops=2, nl2cypher_config=Nl2CypherConfig(max_queries=2)
+    )
+    assert config.model_dump(exclude_unset=True, mode="json") == {
+        "max_hops": 2,
+        "nl2cypher_config": {"max_queries": 2},
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_retrieval_config(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        _rc_response({"max_hops": 2, "future_field": 1}),
+    )
+    url = f"{client.api_host}/api/v0/brain/b1/retrieval-config"
+
+    result = await client.brain.get_retrieval_config_async("b1")
+
+    assert isinstance(result, RetrievalConfigResponse)
+    assert result.saved.max_hops == 2
+    assert result.saved.max_seed_nodes is None
+    assert result.defaults.nl2cypher_config.max_queries == 3
+    request = mock_aiohttp_session_instance.request
+    request.assert_called_once_with("GET", url)
+
+
+@pytest.mark.asyncio
+async def test_set_retrieval_config_sends_only_set_and_null(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _rc_response())
+    url = f"{client.api_host}/api/v0/brain/b1/retrieval-config"
+
+    await client.brain.set_retrieval_config_async(
+        "b1", RetrievalConfig(max_hops=2, use_nl2cypher=None)
+    )
+
+    request = mock_aiohttp_session_instance.request
+    request.assert_called_once_with(
+        "PATCH", url, json={"max_hops": 2, "use_nl2cypher": None}
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_retrieval_config_dict_input(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _rc_response())
+    url = f"{client.api_host}/api/v0/brain/b1/retrieval-config"
+    request = mock_aiohttp_session_instance.request
+
+    await client.brain.set_retrieval_config_async(
+        "b1", {"max_targets": 5, "nl2cypher_mode": "freeform"}
+    )
+    request.assert_called_once_with(
+        "PATCH", url, json={"max_targets": 5, "nl2cypher_mode": "freeform"}
+    )
+
+    request.reset_mock()
+    with pytest.raises(ValidationError):
+        await client.brain.set_retrieval_config_async("b1", {"max_hops": 9})
+    request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reset_retrieval_config(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _rc_response())
+    url = f"{client.api_host}/api/v0/brain/b1/retrieval-config"
+
+    result = await client.brain.reset_retrieval_config_async("b1")
+
+    assert result.saved.max_hops is None
+    request = mock_aiohttp_session_instance.request
+    request.assert_called_once_with("DELETE", url)
+
+
+@pytest.mark.asyncio
+async def test_set_retrieval_config_403(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 403, {"message": "Forbidden"})
+
+    with pytest.raises(APIException) as exc_info:
+        await client.brain.set_retrieval_config_async("b1", RetrievalConfig(max_hops=2))
+    assert exc_info.value.status_code == 403

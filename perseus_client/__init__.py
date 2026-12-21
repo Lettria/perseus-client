@@ -43,6 +43,9 @@ from .models import (
     BrainContainerSeries,
     BrainContainerMetrics,
     BrainMetrics,
+    Nl2CypherConfig,
+    RetrievalConfig,
+    RetrievalConfigResponse,
 )
 from .services.build_service import _NOT_PROVIDED
 
@@ -501,6 +504,9 @@ __all__ = [
     "BrainContainerSeries",
     "BrainContainerMetrics",
     "BrainMetrics",
+    "Nl2CypherConfig",
+    "RetrievalConfig",
+    "RetrievalConfigResponse",
     "build_graph",
     "interlink",
     "generate_ontology",

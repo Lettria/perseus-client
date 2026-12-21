@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 import logging
 import os
-from typing import Optional, List, Dict, Any, TYPE_CHECKING
+from typing import Optional, List, Dict, Any, Literal, Annotated, TYPE_CHECKING
 
 logger = logging.getLogger(__name__)
 
@@ -601,3 +601,70 @@ class BrainMetrics(BaseModel):
     from_: int = Field(alias="from")
     to: int
     containers: List[BrainContainerMetrics]
+
+
+class Nl2CypherConfig(BaseModel):
+    """NL-to-Cypher settings. None = server default. snake_case on the wire."""
+
+    top_k_schema: Optional[int] = Field(None, ge=1, le=1000, description="Default 10.")
+    max_queries: Optional[int] = Field(None, ge=1, le=5, description="Default 3.")
+    result_limit: Optional[int] = Field(None, ge=1, le=200, description="Default 50.")
+
+
+class RetrievalConfig(BaseModel):
+    """Retrieval settings of a brain. None = server default. snake_case on the wire.
+    Bounds are checked client-side (pydantic.ValidationError)."""
+
+    use_communities: Optional[bool] = None
+    use_nodes: Optional[bool] = None
+    max_communities: Optional[int] = Field(None, ge=1, le=20, description="Default 3.")
+    max_seed_nodes: Optional[int] = Field(None, ge=1, le=100, description="Default 10.")
+    max_hops: Optional[int] = Field(None, ge=0, le=3, description="Default 1.")
+    community_score_threshold: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.4."
+    )
+    node_score_threshold: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.4."
+    )
+    community_score_drop_off_pct: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.07."
+    )
+    node_score_drop_off_pct: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.2."
+    )
+    community_expansion_limit: Optional[int] = Field(
+        None, ge=1, le=200, description="Default 25."
+    )
+    allowed_rel_types: Optional[List[Annotated[str, Field(max_length=100)]]] = Field(
+        None, max_length=100
+    )
+    denied_rel_types: Optional[List[Annotated[str, Field(max_length=100)]]] = Field(
+        None, max_length=100
+    )
+    include_scores: Optional[bool] = Field(None, description="Default False.")
+    use_nl2cypher: Optional[bool] = Field(None, description="Default True.")
+    nl2cypher_mode: Optional[Literal["seed_nodes", "freeform"]] = Field(
+        None, description='Default "seed_nodes".'
+    )
+    nl2cypher_config: Optional[Nl2CypherConfig] = None
+    target_types: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
+        None, max_length=20
+    )
+    max_targets: Optional[int] = Field(None, ge=1, le=50, description="Default 10.")
+    target_max_hops: Optional[int] = Field(None, ge=0, le=5, description="Default 3.")
+    target_min_seed_score: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0."
+    )
+    target_distance_decay: Optional[float] = Field(
+        None, ge=0.05, le=1, description="Default 0.5."
+    )
+    target_penalize_shared: Optional[bool] = Field(None, description="Default True.")
+
+
+class RetrievalConfigResponse(BaseModel):
+    """Saved retrieval config of a brain (only overridden fields set) and the server defaults."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    saved: RetrievalConfig
+    defaults: RetrievalConfig
