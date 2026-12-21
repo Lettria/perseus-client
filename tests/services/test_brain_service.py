@@ -368,6 +368,13 @@ def test_parse_brain_profile_null():
     assert brain.profile is None
 
 
+@pytest.mark.parametrize("status", ["STOPPING", "STOPPED", "STARTING"])
+def test_parse_brain_stop_start_statuses(status):
+    brain = Brain.model_validate(_brain(status=status))
+
+    assert brain.status == BrainStatus(status)
+
+
 def test_client_exposes_brain_service(client: PerseusClient):
     assert isinstance(client.brain, BrainService)
 

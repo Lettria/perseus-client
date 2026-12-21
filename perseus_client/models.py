@@ -387,6 +387,9 @@ class BrainStatus(str, Enum):
     REBUILDING = "REBUILDING"
     DELETING = "DELETING"
     FAILED = "FAILED"
+    STOPPING = "STOPPING"
+    STOPPED = "STOPPED"
+    STARTING = "STARTING"
 
 
 class BrainJobStatus(str, Enum):
