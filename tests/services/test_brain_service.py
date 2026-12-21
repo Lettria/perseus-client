@@ -1,3 +1,4 @@
+import asyncio
 import itertools
 from unittest.mock import AsyncMock, patch
 
@@ -5,7 +6,11 @@ import pytest
 from pydantic import ValidationError
 
 from perseus_client.client import PerseusClient
-from perseus_client.exceptions import APIException, PerseusException
+from perseus_client.exceptions import (
+    APIException,
+    BrainNotReadyException,
+    PerseusException,
+)
 from perseus_client.models import (
     Brain,
     BrainContainer,
@@ -17,10 +22,13 @@ from perseus_client.models import (
     BrainMetrics,
     BrainMetricsRange,
     BrainStatus,
+    AskResult,
     BrainUpgradeOutcome,
+    CypherResult,
     Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
+    SearchResult,
 )
 from perseus_client.services.brain_service import BrainService
 
@@ -60,6 +68,23 @@ def _set_single(mock_session, status: int, payload: dict) -> None:
         payload
     )
     mock_session.request.return_value.__aenter__.return_value.status = status
+
+
+def _set_error(mock_session, status: int, payload: dict, headers: dict | None = None) -> None:
+    _set_single(mock_session, status, payload)
+    mock_session.request.return_value.__aenter__.return_value.headers = headers or {}
+
+
+_SEARCH_PAYLOAD = {
+    "nodes": [{"element_id": "4:a:1", "community_id": 3, "label": "Fox", "uuid": "u1",
+               "sourceFiles": [], "hasDescription": True, "labels": ["Fox", "_CommunityMember"]}],
+    "relationships": [{"element_id": "5:a:1", "start_node_element_id": "4:a:1",
+                       "end_node_element_id": "4:a:2", "type": "LIVES_IN", "sourceFiles": []}],
+    "generated_cypher": [], "cypher_results": [], "targets": [],
+}
+_ASK_PAYLOAD = {"cypher": ["MATCH (n) RETURN n"], "results": [[{"location": "forest", "description": "beautiful"}]]}
+_CYPHER_PAYLOAD = {"columns": ["n"], "rows": [{"n": 14}], "truncated": False, "graph": {"nodes": [], "relationships": []}}
+_RETRIEVAL_BASE = "/api/v0/brain/b1/retrieval"
 
 
 def _metrics(range_: str = "1h") -> dict:
@@ -834,3 +859,213 @@ async def test_set_retrieval_config_403(
     with pytest.raises(APIException) as exc_info:
         await client.brain.set_retrieval_config_async("b1", RetrievalConfig(max_hops=2))
     assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_search_parses_and_sends_query_only(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _SEARCH_PAYLOAD)
+
+    result = await client.brain.search_async("b1", "q")
+
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "POST", f"{client.api_host}{_RETRIEVAL_BASE}/retrieve", json={"query": "q"}
+    )
+    assert isinstance(result, SearchResult)
+    assert result.nodes[0].source_files == []
+    assert result.nodes[0].labels == ["Fox", "_CommunityMember"]
+    assert result.nodes[0].model_extra["hasDescription"] is True
+    assert result.relationships[0].type == "LIVES_IN"
+
+
+@pytest.mark.asyncio
+async def test_search_config_dump_without_nulls(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _SEARCH_PAYLOAD)
+    config = RetrievalConfig(
+        max_hops=2, use_nodes=None, nl2cypher_config=Nl2CypherConfig(max_queries=2)
+    )
+
+    await client.brain.search_async("b1", "q", config)
+    body = mock_aiohttp_session_instance.request.call_args.kwargs["json"]
+    assert body == {
+        "query": "q",
+        "config": {"max_hops": 2, "nl2cypher_config": {"max_queries": 2}},
+    }
+    assert "include_chunks" not in body
+
+    mock_aiohttp_session_instance.request.reset_mock()
+    await client.brain.search_async("b1", "q", RetrievalConfig())
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {"query": "q"}
+
+
+@pytest.mark.asyncio
+async def test_search_dict_config_validated(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _SEARCH_PAYLOAD)
+
+    await client.brain.search_async("b1", "q", {"max_targets": 5})
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {
+        "query": "q",
+        "config": {"max_targets": 5},
+    }
+
+    mock_aiohttp_session_instance.request.reset_mock()
+    with pytest.raises(ValidationError):
+        await client.brain.search_async("b1", "q", {"max_hops": 9})
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_ask_body_and_parse(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _ASK_PAYLOAD)
+
+    result = await client.brain.ask_async("b1", "q")
+    assert mock_aiohttp_session_instance.request.call_args.args == (
+        "POST",
+        f"{client.api_host}{_RETRIEVAL_BASE}/query",
+    )
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {
+        "query": "q",
+        "mode": "freeform",
+    }
+    assert isinstance(result, AskResult)
+    assert result.results[0][0]["location"] == "forest"
+
+    await client.brain.ask_async("b1", "q", mode="seed_nodes", config={"max_queries": 2})
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {
+        "query": "q",
+        "mode": "seed_nodes",
+        "config": {"max_queries": 2},
+    }
+
+    mock_aiohttp_session_instance.request.reset_mock()
+    with pytest.raises(ValidationError):
+        await client.brain.ask_async("b1", "q", config={"max_queries": 6})
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cypher_body_and_parse(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _CYPHER_PAYLOAD)
+
+    result = await client.brain.cypher_async("b1", "MATCH (n) RETURN count(n) AS n")
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {
+        "query": "MATCH (n) RETURN count(n) AS n"
+    }
+    assert isinstance(result, CypherResult)
+    assert result.rows == [{"n": 14}]
+    assert result.truncated is False
+    assert result.graph.nodes == []
+
+    await client.brain.cypher_async("b1", "q", params={"x": 1}, limit=5)
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {
+        "query": "q",
+        "params": {"x": 1},
+        "limit": 5,
+    }
+    assert CypherResult.model_validate({"columns": [], "rows": []}).graph.nodes == []
+
+
+def test_search_sync_wrapper(client: PerseusClient, mock_aiohttp_session_instance) -> None:
+    _set_single(mock_aiohttp_session_instance, 200, _SEARCH_PAYLOAD)
+    loop = asyncio.new_event_loop()  # sync wrappers need a real loop; the fixture's mock uses get_event_loop
+    client.brain._loop = loop
+
+    try:
+        result = client.brain.search("b1", "q")
+    finally:
+        loop.close()
+    assert isinstance(result, SearchResult)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["search_async", "ask_async", "cypher_async"])
+@pytest.mark.parametrize(
+    "message, headers, expected_retry_after",
+    [
+        ("The Brain is not ready (status UPDATING).", {"Retry-After": "30"}, 30),
+        ("The Brain is not ready (status FAILED).", {}, None),
+        ("The Brain is stopped: start it to use it.", {}, None),
+    ],
+)
+async def test_retrieval_not_ready(
+    client: PerseusClient,
+    mock_aiohttp_session_instance,
+    method: str,
+    message: str,
+    headers: dict,
+    expected_retry_after: int | None,
+) -> None:
+    _set_error(mock_aiohttp_session_instance, 409, {"message": message}, headers)
+
+    with pytest.raises(BrainNotReadyException) as exc_info:
+        await getattr(client.brain, method)("b1", "q")
+    exc = exc_info.value
+    assert exc.retry_after == expected_retry_after
+    assert exc.status_code == 409
+    assert exc.message == message
+    assert isinstance(exc, APIException)
+
+
+@pytest.mark.asyncio
+async def test_retrieval_not_ready_bad_retry_after(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_error(
+        mock_aiohttp_session_instance,
+        409,
+        {"message": "The Brain is not ready (status CREATING)."},
+        {"Retry-After": "soon"},
+    )
+
+    with pytest.raises(BrainNotReadyException) as exc_info:
+        await client.brain.search_async("b1", "q")
+    assert exc_info.value.retry_after is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    ["This Brain has not been indexed yet.", "The Brain retrieval is not available yet."],
+)
+async def test_retrieval_other_409_stays_api_exception(
+    client: PerseusClient, mock_aiohttp_session_instance, message: str
+) -> None:
+    _set_error(mock_aiohttp_session_instance, 409, {"message": message})
+
+    with pytest.raises(APIException) as exc_info:
+        await client.brain.ask_async("b1", "q")
+    assert not isinstance(exc_info.value, BrainNotReadyException)
+    assert exc_info.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, payload",
+    [
+        (400, {"message": "bad query"}),
+        (422, {"detail": [{"loc": ["body", "query"], "msg": "field required"}]}),
+        (502, {"message": "engine down"}),
+    ],
+)
+async def test_retrieval_errors_pass_through(
+    client: PerseusClient, mock_aiohttp_session_instance, status: int, payload: dict
+) -> None:
+    _set_error(mock_aiohttp_session_instance, status, payload)
+
+    with pytest.raises(APIException) as exc_info:
+        await client.brain.cypher_async("b1", "q")
+    assert not isinstance(exc_info.value, BrainNotReadyException)
+    assert exc_info.value.status_code == status
+
+
+def test_api_exception_headers_default() -> None:
+    assert APIException(500, "x").headers is None

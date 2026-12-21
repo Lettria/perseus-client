@@ -109,6 +109,7 @@ class BaseService:
                 raise APIException(
                     status_code=response.status,
                     message=error_message,
+                    headers=response.headers,
                 )
 
         except aiohttp.ClientError as e:

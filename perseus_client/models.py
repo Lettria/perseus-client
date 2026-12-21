@@ -668,3 +668,72 @@ class RetrievalConfigResponse(BaseModel):
 
     saved: RetrievalConfig
     defaults: RetrievalConfig
+
+
+_RETRIEVAL_EXTRA_CONFIG = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class SearchNode(BaseModel):
+    """Graph node returned by search. Unknown node properties are kept (extra="allow")."""
+
+    model_config = _RETRIEVAL_EXTRA_CONFIG
+
+    element_id: Optional[str] = None
+    uuid: Optional[str] = None
+    label: Optional[str] = None
+    labels: List[str] = []
+    community_id: Optional[Any] = None
+    source_files: Optional[List[Any]] = Field(None, alias="sourceFiles")
+
+
+class SearchRelationship(BaseModel):
+    """Graph relationship returned by search."""
+
+    model_config = _RETRIEVAL_EXTRA_CONFIG
+
+    element_id: Optional[str] = None
+    start_node_element_id: Optional[str] = None
+    end_node_element_id: Optional[str] = None
+    type: Optional[str] = None
+    source_files: Optional[List[Any]] = Field(None, alias="sourceFiles")
+
+
+class SearchTarget(BaseModel):
+    """Target node ranked by search (shape loosely typed)."""
+
+    model_config = _RETRIEVAL_EXTRA_CONFIG
+
+    node: Optional[Dict[str, Any]] = None
+    relevance: Optional[float] = None
+    matches: List[Dict[str, Any]] = []
+
+
+class SearchResult(BaseModel):
+    """Result of BrainService.search."""
+
+    nodes: List[SearchNode] = []
+    relationships: List[SearchRelationship] = []
+    generated_cypher: List[Any] = []
+    cypher_results: List[Any] = []
+    targets: List[SearchTarget] = []
+
+
+class AskResult(BaseModel):
+    """Result of BrainService.ask: generated Cypher queries and one result list per query."""
+
+    cypher: List[str] = []
+    results: List[List[Dict[str, Any]]] = []
+
+
+class CypherGraph(BaseModel):
+    nodes: List[Dict[str, Any]] = []
+    relationships: List[Dict[str, Any]] = []
+
+
+class CypherResult(BaseModel):
+    """Result of BrainService.cypher."""
+
+    columns: List[str] = []
+    rows: List[Dict[str, Any]] = []
+    truncated: bool = False
+    graph: CypherGraph = Field(default_factory=CypherGraph)

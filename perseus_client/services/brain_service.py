@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from time import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from .base_service import BaseService
 from .build_service import _NOT_PROVIDED
@@ -17,12 +17,31 @@ from ..models import (
     BrainStatus,
     BrainStatusResponse,
     BrainUpgradeResponse,
+    AskResult,
+    CypherResult,
+    Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
+    SearchResult,
 )
-from ..exceptions import APIException, PerseusException
+from ..exceptions import APIException, BrainNotReadyException, PerseusException
 
 logger = logging.getLogger(__name__)
+
+_NOT_READY_PREFIXES = ("The Brain is stopped", "The Brain is not ready")
+
+
+def _raise_if_not_ready(e: APIException) -> None:
+    """Re-raise the backend's 409 'stopped'/'not ready' as BrainNotReadyException."""
+    if e.status_code != 409 or not str(e.message).startswith(_NOT_READY_PREFIXES):
+        return
+    try:
+        retry_after = int((e.headers or {}).get("Retry-After"))
+    except (TypeError, ValueError):
+        retry_after = None
+    raise BrainNotReadyException(
+        e.status_code, e.message, headers=e.headers, retry_after=retry_after
+    ) from e
 
 
 class BrainService(BaseService):
@@ -186,6 +205,43 @@ class BrainService(BaseService):
         """Reset the saved retrieval config to the server defaults. Needs edit rights (APIException 403)."""
         return self._loop.run_until_complete(
             self.reset_retrieval_config_async(brain_id)
+        )
+
+    def search(
+        self,
+        brain_id: str,
+        query: str,
+        config: RetrievalConfig | Dict[str, Any] | None = None,
+    ) -> SearchResult:
+        """Search a brain in natural language. config overrides the brain's saved retrieval
+        config for this call only (None fields are not sent). Bounds are checked client-side
+        (pydantic.ValidationError). Raises BrainNotReadyException when the brain is not READY."""
+        return self._loop.run_until_complete(self.search_async(brain_id, query, config))
+
+    def ask(
+        self,
+        brain_id: str,
+        query: str,
+        mode: Literal["freeform", "seed_nodes"] = "freeform",
+        config: Nl2CypherConfig | Dict[str, Any] | None = None,
+    ) -> AskResult:
+        """Ask a question answered by generated Cypher queries. Raises BrainNotReadyException
+        when the brain is not READY."""
+        return self._loop.run_until_complete(
+            self.ask_async(brain_id, query, mode, config)
+        )
+
+    def cypher(
+        self,
+        brain_id: str,
+        query: str,
+        params: Optional[Dict[str, Any]] = None,
+        limit: Optional[int] = None,
+    ) -> CypherResult:
+        """Run a read-only Cypher query on a brain. Raises BrainNotReadyException when the
+        brain is not READY."""
+        return self._loop.run_until_complete(
+            self.cypher_async(brain_id, query, params, limit)
         )
 
     async def create_async(
@@ -459,3 +515,78 @@ class BrainService(BaseService):
         )
         logger.debug(f"Reset retrieval config of brain {brain_id}.")
         return RetrievalConfigResponse.model_validate(response)
+
+    async def search_async(
+        self,
+        brain_id: str,
+        query: str,
+        config: RetrievalConfig | Dict[str, Any] | None = None,
+    ) -> SearchResult:
+        """Search a brain in natural language. config overrides the brain's saved retrieval
+        config for this call only (None fields are not sent). Bounds are checked client-side
+        (pydantic.ValidationError). Raises BrainNotReadyException when the brain is not READY."""
+        body: Dict[str, Any] = {"query": query}
+        if config is not None:
+            if isinstance(config, dict):
+                config = RetrievalConfig.model_validate(config)
+            # exclude_none: a null would override the brain's saved value
+            dumped = config.model_dump(exclude_none=True, mode="json")
+            if dumped:
+                body["config"] = dumped
+        try:
+            response = await self._request(
+                "POST", f"/api/v0/brain/{brain_id}/retrieval/retrieve", json=body
+            )
+        except APIException as e:
+            _raise_if_not_ready(e)
+            raise
+        return SearchResult.model_validate(response)
+
+    async def ask_async(
+        self,
+        brain_id: str,
+        query: str,
+        mode: Literal["freeform", "seed_nodes"] = "freeform",
+        config: Nl2CypherConfig | Dict[str, Any] | None = None,
+    ) -> AskResult:
+        """Ask a question answered by generated Cypher queries. Raises BrainNotReadyException
+        when the brain is not READY."""
+        body: Dict[str, Any] = {"query": query, "mode": mode}
+        if config is not None:
+            if isinstance(config, dict):
+                config = Nl2CypherConfig.model_validate(config)
+            # exclude_none: a null would override the brain's saved value
+            dumped = config.model_dump(exclude_none=True, mode="json")
+            if dumped:
+                body["config"] = dumped
+        try:
+            response = await self._request(
+                "POST", f"/api/v0/brain/{brain_id}/retrieval/query", json=body
+            )
+        except APIException as e:
+            _raise_if_not_ready(e)
+            raise
+        return AskResult.model_validate(response)
+
+    async def cypher_async(
+        self,
+        brain_id: str,
+        query: str,
+        params: Optional[Dict[str, Any]] = None,
+        limit: Optional[int] = None,
+    ) -> CypherResult:
+        """Run a read-only Cypher query on a brain. Raises BrainNotReadyException when the
+        brain is not READY."""
+        body: Dict[str, Any] = {"query": query}
+        if params is not None:
+            body["params"] = params
+        if limit is not None:
+            body["limit"] = limit
+        try:
+            response = await self._request(
+                "POST", f"/api/v0/brain/{brain_id}/retrieval/cypher", json=body
+            )
+        except APIException as e:
+            _raise_if_not_ready(e)
+            raise
+        return CypherResult.model_validate(response)

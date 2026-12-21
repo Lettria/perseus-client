@@ -12,7 +12,7 @@ logging.basicConfig(level=settings.loglevel)
 
 from .client import PerseusClient
 from .services.build_service import DEFAULT_MAX_CONCURRENCY
-from .exceptions import PerseusException
+from .exceptions import PerseusException, APIException, BrainNotReadyException
 from .models import (
     File,
     FileStatus,
@@ -46,6 +46,13 @@ from .models import (
     Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
+    SearchNode,
+    SearchRelationship,
+    SearchTarget,
+    SearchResult,
+    AskResult,
+    CypherGraph,
+    CypherResult,
 )
 from .services.build_service import _NOT_PROVIDED
 
@@ -475,6 +482,8 @@ def close():
 __all__ = [
     "PerseusClient",
     "PerseusException",
+    "APIException",
+    "BrainNotReadyException",
     "File",
     "FileStatus",
     "Job",
@@ -507,6 +516,13 @@ __all__ = [
     "Nl2CypherConfig",
     "RetrievalConfig",
     "RetrievalConfigResponse",
+    "SearchNode",
+    "SearchRelationship",
+    "SearchTarget",
+    "SearchResult",
+    "AskResult",
+    "CypherGraph",
+    "CypherResult",
     "build_graph",
     "interlink",
     "generate_ontology",
