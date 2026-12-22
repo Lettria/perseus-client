@@ -55,6 +55,9 @@ from .models import (
     CypherResult,
     SearchStep,
     SearchDone,
+    MergeSettings,
+    GraphSettings,
+    GraphSettingsResponse,
 )
 from .services.build_service import _NOT_PROVIDED
 
@@ -527,6 +530,9 @@ __all__ = [
     "CypherResult",
     "SearchStep",
     "SearchDone",
+    "MergeSettings",
+    "GraphSettings",
+    "GraphSettingsResponse",
     "build_graph",
     "interlink",
     "generate_ontology",

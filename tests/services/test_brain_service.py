@@ -26,6 +26,9 @@ from perseus_client.models import (
     AskResult,
     BrainUpgradeOutcome,
     CypherResult,
+    GraphSettings,
+    GraphSettingsResponse,
+    MergeSettings,
     Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
@@ -1399,3 +1402,201 @@ def test_search_stream_sync_early_close(
         loop.close()
     assert isinstance(first, SearchStep)
     ctx.__aexit__.assert_awaited()
+
+
+_GRAPH_DEFAULTS = {
+    "merge": {
+        "enabled": True,
+        "scope": "all",
+        "keyProperties": ["http://www.w3.org/2000/01/rdf-schema#label"],
+        "immutableProperties": ["name", "hasName", "hasFullName"],
+        "mergePropertiesOnConflict": False,
+        "mergeDifferentTypes": False,
+    },
+    "sourceJobIds": False,
+    "sourceFiles": True,
+}
+
+
+def _gs_response(settings: dict | None = None, rebuilding: bool = False) -> dict:
+    return {
+        "settings": settings or _GRAPH_DEFAULTS,
+        "defaults": _GRAPH_DEFAULTS,
+        "rebuilding": rebuilding,
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_graph_settings(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    url = f"{client.api_host}/api/v0/brain/b1/settings"
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        _gs_response({**_GRAPH_DEFAULTS, "sourceJobIds": True}),
+    )
+    result = await client.brain.get_graph_settings_async("b1")
+    assert isinstance(result, GraphSettingsResponse)
+    assert result.settings.source_job_ids is True
+    assert result.defaults.source_job_ids is False
+    assert result.defaults.source_files is True
+    assert result.defaults.merge.key_properties == [
+        "http://www.w3.org/2000/01/rdf-schema#label"
+    ]
+    assert result.defaults.merge.immutable_properties == [
+        "name",
+        "hasName",
+        "hasFullName",
+    ]
+    assert result.defaults.merge.merge_different_types is False
+    assert result.rebuilding is False
+    mock_aiohttp_session_instance.request.assert_called_once_with("GET", url)
+
+
+@pytest.mark.asyncio
+async def test_set_graph_settings_sends_only_set_camel_case(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    url = f"{client.api_host}/api/v0/brain/b1/settings"
+    mock_aiohttp_session_instance.request.side_effect = [
+        _response(200, _gs_response()),
+        _response(200, _gs_response(rebuilding=True)),
+    ]
+    result = await client.brain.set_graph_settings_async(
+        "b1",
+        GraphSettings(
+            source_job_ids=True,
+            merge=MergeSettings(scope="within_graph", key_properties=["id"]),
+        ),
+    )
+    calls = mock_aiohttp_session_instance.request.call_args_list
+    assert calls[0].args == ("GET", url)
+    # merge is sent whole: unset fields keep their current value
+    assert calls[1].args == ("PATCH", url)
+    assert calls[1].kwargs["json"] == {
+        "sourceJobIds": True,
+        "merge": {
+            **_GRAPH_DEFAULTS["merge"],
+            "scope": "within_graph",
+            "keyProperties": ["id"],
+        },
+    }
+    assert result.rebuilding is True
+
+
+@pytest.mark.asyncio
+async def test_set_graph_settings_without_merge_does_not_read_first(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    url = f"{client.api_host}/api/v0/brain/b1/settings"
+    _set_single(mock_aiohttp_session_instance, 200, _gs_response())
+    await client.brain.set_graph_settings_async("b1", GraphSettings(source_files=False))
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "PATCH", url, json={"sourceFiles": False}
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_graph_settings_null_resets(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    url = f"{client.api_host}/api/v0/brain/b1/settings"
+    current = {
+        **_GRAPH_DEFAULTS,
+        "merge": {**_GRAPH_DEFAULTS["merge"], "immutableProperties": ["x"]},
+    }
+    mock_aiohttp_session_instance.request.side_effect = [
+        _response(200, _gs_response(current)),
+        _response(200, _gs_response()),
+    ]
+    await client.brain.set_graph_settings_async(
+        "b1",
+        GraphSettings(
+            source_files=None, merge=MergeSettings(immutable_properties=None)
+        ),
+    )
+    # top level: null; inside merge: the server default is sent, never null
+    mock_aiohttp_session_instance.request.assert_called_with(
+        "PATCH",
+        url,
+        json={"sourceFiles": None, "merge": _GRAPH_DEFAULTS["merge"]},
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_graph_settings_dict_input(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    url = f"{client.api_host}/api/v0/brain/b1/settings"
+    request = mock_aiohttp_session_instance.request
+    request.side_effect = [
+        _response(200, _gs_response()),
+        _response(200, _gs_response()),
+    ]
+    await client.brain.set_graph_settings_async(
+        "b1", {"source_files": False, "merge": {"merge_different_types": True}}
+    )
+    request.assert_called_with(
+        "PATCH",
+        url,
+        json={
+            "sourceFiles": False,
+            "merge": {**_GRAPH_DEFAULTS["merge"], "mergeDifferentTypes": True},
+        },
+    )
+    request.reset_mock(side_effect=True)
+    _set_single(mock_aiohttp_session_instance, 200, _gs_response())
+    await client.brain.set_graph_settings_async("b1", {"sourceJobIds": True})
+    request.assert_called_once_with("PATCH", url, json={"sourceJobIds": True})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"merge": {"key_properties": []}},
+        {"merge": {"key_properties": ["x"] * 21}},
+        {"merge": {"key_properties": ["a" * 501]}},
+        {"merge": {"key_properties": [""]}},
+        {"merge": {"scope": "other"}},
+        {"merge": {"immutable_properties": ["x"] * 21}},
+        {"merge": {"immutable_properties": [""]}},
+    ],
+)
+async def test_set_graph_settings_bounds(
+    client: PerseusClient, mock_aiohttp_session_instance, settings: dict
+) -> None:
+    with pytest.raises(ValidationError):
+        await client.brain.set_graph_settings_async("b1", settings)
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+
+def test_merge_settings_bounds_ok() -> None:
+    MergeSettings(
+        key_properties=["x"] * 20, immutable_properties=[], scope="within_graph"
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_graph_settings_empty_sends_empty_body(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    url = f"{client.api_host}/api/v0/brain/b1/settings"
+    _set_single(mock_aiohttp_session_instance, 200, _gs_response())
+    await client.brain.set_graph_settings_async("b1", GraphSettings())
+    mock_aiohttp_session_instance.request.assert_called_once_with(
+        "PATCH", url, json={}
+    )
+
+
+@pytest.mark.asyncio
+async def test_set_graph_settings_403(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_single(mock_aiohttp_session_instance, 403, {"message": "Forbidden"})
+    with pytest.raises(APIException) as exc_info:
+        await client.brain.set_graph_settings_async(
+            "b1", GraphSettings(source_files=False)
+        )
+    assert exc_info.value.status_code == 403

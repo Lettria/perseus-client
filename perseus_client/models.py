@@ -754,3 +754,54 @@ class SearchDone(BaseModel):
 
     result: SearchResult
     output: str = ""
+
+
+class MergeSettings(BaseModel):
+    """Entity merge settings of a brain graph. None = not set. camelCase on the wire.
+    Bounds are checked client-side (pydantic.ValidationError)."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    enabled: Optional[bool] = Field(None, description="Default True.")
+    scope: Optional[Literal["all", "within_graph"]] = Field(
+        None, description='Default "all".'
+    )
+    key_properties: Optional[
+        List[Annotated[str, Field(min_length=1, max_length=500)]]
+    ] = Field(
+        None,
+        min_length=1,
+        max_length=20,
+        description='Default ["http://www.w3.org/2000/01/rdf-schema#label"].',
+    )
+    immutable_properties: Optional[
+        List[Annotated[str, Field(min_length=1, max_length=500)]]
+    ] = Field(
+        None, max_length=20, description='Default ["name", "hasName", "hasFullName"].'
+    )
+    merge_properties_on_conflict: Optional[bool] = Field(
+        None, description="Default False."
+    )
+    merge_different_types: Optional[bool] = Field(None, description="Default False.")
+
+
+class GraphSettings(BaseModel):
+    """Graph settings of a brain. None = not set. camelCase on the wire.
+    Bounds are checked client-side (pydantic.ValidationError)."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    merge: Optional[MergeSettings] = None
+    source_job_ids: Optional[bool] = Field(None, description="Default False.")
+    source_files: Optional[bool] = Field(None, description="Default True.")
+
+
+class GraphSettingsResponse(BaseModel):
+    """Graph settings of a brain (every setting with its value), the server defaults, and
+    whether the brain is (or will be) rebuilt with them."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    settings: GraphSettings
+    defaults: GraphSettings
+    rebuilding: bool

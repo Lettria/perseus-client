@@ -22,6 +22,8 @@ from ..models import (
     BrainUpgradeResponse,
     AskResult,
     CypherResult,
+    GraphSettings,
+    GraphSettingsResponse,
     Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
@@ -265,6 +267,31 @@ class BrainService(BaseService):
         """Reset the saved retrieval config to the server defaults. Needs edit rights (APIException 403)."""
         return self._loop.run_until_complete(
             self.reset_retrieval_config_async(brain_id)
+        )
+
+    def get_graph_settings(self, brain_id: str) -> GraphSettingsResponse:
+        """Get the graph settings of a brain (every setting with its value), the server defaults,
+        and rebuilding (True when the brain is, or will be, rebuilt with the settings)."""
+        return self._loop.run_until_complete(self.get_graph_settings_async(brain_id))
+
+    def set_graph_settings(
+        self, brain_id: str, settings: GraphSettings | Dict[str, Any]
+    ) -> GraphSettingsResponse:
+        """Update the graph settings. Only fields set on settings change (nested merge too); a field
+        set to None resets it to the server default. A dict may use snake_case or camelCase keys.
+        Bounds are checked client-side (pydantic.ValidationError). Needs edit rights (APIException 403).
+        When merge is set, the current settings are read first (one extra GET) because the server
+        rejects a partial merge object: the unset merge fields are sent with their current value.
+
+        Saving REBUILDS the brain from its graphs: now, once the running sync ends, or after start
+        if the brain is stopped. The status goes to REBUILDING and retrieval is unavailable meanwhile
+        (BrainNotReadyException, 409). No rebuild when nothing changed or the brain has no graph.
+        Saving again retries a failed rebuild (status_message starts with "Rebuild failed").
+        Needs data engine 1.0.0-rc.23+. Check rebuilding in the response; this call does not wait.
+        The status can still read READY right after saving, so wait_until_ready may return too
+        early: poll get_graph_settings until rebuilding is False and the status is READY."""
+        return self._loop.run_until_complete(
+            self.set_graph_settings_async(brain_id, settings)
         )
 
     def search(
@@ -636,6 +663,51 @@ class BrainService(BaseService):
         )
         logger.debug(f"Reset retrieval config of brain {brain_id}.")
         return RetrievalConfigResponse.model_validate(response)
+
+    async def get_graph_settings_async(self, brain_id: str) -> GraphSettingsResponse:
+        """Get the graph settings of a brain (every setting with its value), the server defaults,
+        and rebuilding (True when the brain is, or will be, rebuilt with the settings)."""
+        response = await self._request("GET", f"/api/v0/brain/{brain_id}/settings")
+        return GraphSettingsResponse.model_validate(response)
+
+    async def set_graph_settings_async(
+        self, brain_id: str, settings: GraphSettings | Dict[str, Any]
+    ) -> GraphSettingsResponse:
+        """Update the graph settings. Only fields set on settings change (nested merge too); a field
+        set to None resets it to the server default. A dict may use snake_case or camelCase keys.
+        Bounds are checked client-side (pydantic.ValidationError). Needs edit rights (APIException 403).
+        When merge is set, the current settings are read first (one extra GET) because the server
+        rejects a partial merge object: the unset merge fields are sent with their current value.
+
+        Saving REBUILDS the brain from its graphs: now, once the running sync ends, or after start
+        if the brain is stopped. The status goes to REBUILDING and retrieval is unavailable meanwhile
+        (BrainNotReadyException, 409). No rebuild when nothing changed or the brain has no graph.
+        Saving again retries a failed rebuild (status_message starts with "Rebuild failed").
+        Needs data engine 1.0.0-rc.23+. Check rebuilding in the response; this call does not wait.
+        The status can still read READY right after saving, so wait_until_ready may return too
+        early: poll get_graph_settings until rebuilding is False and the status is READY."""
+        if isinstance(settings, dict):
+            settings = GraphSettings.model_validate(settings)
+        # exclude_unset: explicit None stays and goes out as null (server resets that field)
+        body = settings.model_dump(exclude_unset=True, by_alias=True, mode="json")
+        if isinstance(body.get("merge"), dict):
+            # the server answers 500 to a partial merge object: send it whole, filled from the
+            # current values (None -> server default; null inside merge is not sent)
+            current = await self.get_graph_settings_async(brain_id)
+            whole = current.settings.model_dump(
+                by_alias=True, mode="json", exclude_none=True
+            )
+            default = current.defaults.model_dump(
+                by_alias=True, mode="json", exclude_none=True
+            )
+            for key, value in body["merge"].items():
+                whole["merge"][key] = default["merge"][key] if value is None else value
+            body["merge"] = whole["merge"]
+        response = await self._request(
+            "PATCH", f"/api/v0/brain/{brain_id}/settings", json=body
+        )
+        logger.debug(f"Updated graph settings of brain {brain_id}.")
+        return GraphSettingsResponse.model_validate(response)
 
     async def search_async(
         self,
