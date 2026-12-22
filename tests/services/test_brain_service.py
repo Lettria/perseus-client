@@ -380,6 +380,112 @@ async def test_wait_until_deleted_treats_404_as_done(
     assert mock_aiohttp_session_instance.request.call_count == 2
 
 
+@pytest.mark.asyncio
+async def test_stop_brain(client: PerseusClient, mock_aiohttp_session_instance):
+    url = f"{client.api_host}/api/v0/brain"
+    request = mock_aiohttp_session_instance.request
+    _set_single(mock_aiohttp_session_instance, 200, _brain(status="STOPPING"))
+
+    result = await client.brain.stop_async("b1")
+
+    assert isinstance(result, Brain)
+    assert result.status == BrainStatus.STOPPING
+    request.assert_called_once_with("POST", f"{url}/b1/stop")
+
+
+@pytest.mark.asyncio
+async def test_start_brain(client: PerseusClient, mock_aiohttp_session_instance):
+    url = f"{client.api_host}/api/v0/brain"
+    request = mock_aiohttp_session_instance.request
+    _set_single(mock_aiohttp_session_instance, 200, _brain(status="STARTING"))
+
+    result = await client.brain.start_async("b1")
+
+    assert isinstance(result, Brain)
+    assert result.status == BrainStatus.STARTING
+    request.assert_called_once_with("POST", f"{url}/b1/start")
+
+
+@pytest.mark.asyncio
+async def test_stop_busy_409(client: PerseusClient, mock_aiohttp_session_instance):
+    message = "The Brain is busy: stop it once it is ready and no sync is running."
+    _set_error(mock_aiohttp_session_instance, 409, {"message": message})
+
+    with pytest.raises(APIException) as exc_info:
+        await client.brain.stop_async("b1")
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.message == message
+    assert not isinstance(exc_info.value, BrainNotReadyException)
+
+
+@pytest.mark.asyncio
+async def test_start_not_stopped_409(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    message = "Only a stopped Brain can be started."
+    _set_error(mock_aiohttp_session_instance, 409, {"message": message})
+
+    with pytest.raises(APIException) as exc_info:
+        await client.brain.start_async("b1")
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.message == message
+    assert not isinstance(exc_info.value, BrainNotReadyException)
+
+
+@pytest.mark.asyncio
+async def test_wait_until_stopped(client: PerseusClient, mock_aiohttp_session_instance):
+    mock_aiohttp_session_instance.request.side_effect = [
+        _response(200, {"brain": _brain(status="STOPPING"), "jobs": []}),
+        _response(200, {"brain": _brain(status="STOPPED"), "jobs": []}),
+    ]
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        result = await client.brain.wait_until_stopped_async("b1", polling_interval=1)
+
+    assert result.status == BrainStatus.STOPPED
+    assert mock_aiohttp_session_instance.request.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_wait_until_stopped_failed(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brain": _brain(status="FAILED", statusMessage="boom"), "jobs": []},
+    )
+
+    with patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()):
+        with pytest.raises(PerseusException, match="boom"):
+            await client.brain.wait_until_stopped_async("b1", polling_interval=1)
+
+
+@pytest.mark.asyncio
+async def test_wait_until_stopped_timeout(
+    client: PerseusClient, mock_aiohttp_session_instance
+):
+    _set_single(
+        mock_aiohttp_session_instance,
+        200,
+        {"brain": _brain(status="STOPPING"), "jobs": []},
+    )
+
+    with (
+        patch("perseus_client.services.brain_service.asyncio.sleep", new=AsyncMock()),
+        patch(
+            "perseus_client.services.brain_service.time",
+            side_effect=itertools.count(0, 100),
+        ),
+    ):
+        with pytest.raises(PerseusException, match="Timeout"):
+            await client.brain.wait_until_stopped_async(
+                "b1", polling_interval=1, timeout=10
+            )
+
+
 def test_parse_brain_with_full_profile():
     profile = {
         "syncId": "s1",

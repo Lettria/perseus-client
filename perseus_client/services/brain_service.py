@@ -172,6 +172,29 @@ class BrainService(BaseService):
         Raises APIException with status_code 409 when the brain is busy or already up to date."""
         return self._loop.run_until_complete(self.upgrade_async(brain_id))
 
+    def stop(self, brain_id: str) -> Brain:
+        """Stop a brain to save costs. Data is kept. Retrieval is unavailable while stopped
+        (search, ask and cypher raise BrainNotReadyException, 409). Graphs attached while
+        stopped sync after start. Does not wait: call wait_until_stopped afterwards.
+        Raises APIException with status_code 409 when the brain is not READY or a sync is running."""
+        return self._loop.run_until_complete(self.stop_async(brain_id))
+
+    def start(self, brain_id: str) -> Brain:
+        """Start a stopped brain. Data is kept. Does not wait: call wait_until_ready afterwards.
+        Raises APIException with status_code 409 when the brain is not STOPPED."""
+        return self._loop.run_until_complete(self.start_async(brain_id))
+
+    def wait_until_stopped(
+        self,
+        brain_id: str,
+        polling_interval: int = 5,
+        timeout: int = 3600,
+    ) -> Brain:
+        """Wait until the brain is STOPPED. Timeout is wall-clock seconds."""
+        return self._loop.run_until_complete(
+            self.wait_until_stopped_async(brain_id, polling_interval, timeout)
+        )
+
     def get_metrics(
         self, brain_id: str, range: BrainMetricsRange | str = BrainMetricsRange.HOUR
     ) -> BrainMetrics:
@@ -428,6 +451,42 @@ class BrainService(BaseService):
         response = await self._request("POST", f"/api/v0/brain/{brain_id}/upgrade")
         logger.debug(f"Upgrade requested for brain {brain_id}.")
         return BrainUpgradeResponse.model_validate(response)
+
+    async def stop_async(self, brain_id: str) -> Brain:
+        """Stop a brain to save costs. Data is kept. Retrieval is unavailable while stopped
+        (search, ask and cypher raise BrainNotReadyException, 409). Graphs attached while
+        stopped sync after start. Does not wait: call wait_until_stopped afterwards.
+        Raises APIException with status_code 409 when the brain is not READY or a sync is running."""
+        response = await self._request("POST", f"/api/v0/brain/{brain_id}/stop")
+        logger.debug(f"Stopping brain {brain_id}.")
+        return Brain.model_validate(response)
+
+    async def start_async(self, brain_id: str) -> Brain:
+        """Start a stopped brain. Data is kept. Does not wait: call wait_until_ready afterwards.
+        Raises APIException with status_code 409 when the brain is not STOPPED."""
+        response = await self._request("POST", f"/api/v0/brain/{brain_id}/start")
+        logger.debug(f"Starting brain {brain_id}.")
+        return Brain.model_validate(response)
+
+    async def wait_until_stopped_async(
+        self,
+        brain_id: str,
+        polling_interval: int = 5,
+        timeout: int = 3600,
+    ) -> Brain:
+        """Wait until the brain is STOPPED. Timeout is wall-clock seconds."""
+        start_time = time()
+        while True:
+            brain = (await self.get_status_async(brain_id)).brain
+            if brain.status == BrainStatus.STOPPED:
+                return brain
+            if brain.status == BrainStatus.FAILED:
+                raise PerseusException(
+                    f"Brain {brain_id} failed: {brain.status_message}"
+                )
+            if time() - start_time > timeout:
+                raise PerseusException(f"Timeout reached for brain {brain_id} stop")
+            await asyncio.sleep(polling_interval)
 
     async def get_metrics_async(
         self, brain_id: str, range: BrainMetricsRange | str = BrainMetricsRange.HOUR
