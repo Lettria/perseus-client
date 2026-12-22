@@ -53,6 +53,8 @@ from .models import (
     AskResult,
     CypherGraph,
     CypherResult,
+    SearchStep,
+    SearchDone,
 )
 from .services.build_service import _NOT_PROVIDED
 
@@ -523,6 +525,8 @@ __all__ = [
     "AskResult",
     "CypherGraph",
     "CypherResult",
+    "SearchStep",
+    "SearchDone",
     "build_graph",
     "interlink",
     "generate_ontology",

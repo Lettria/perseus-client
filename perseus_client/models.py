@@ -737,3 +737,20 @@ class CypherResult(BaseModel):
     rows: List[Dict[str, Any]] = []
     truncated: bool = False
     graph: CypherGraph = Field(default_factory=CypherGraph)
+
+
+class SearchStep(BaseModel):
+    """Progress event of BrainService.search_stream. key is a free string (step names are not fixed)."""
+
+    key: str
+    title: str = ""
+    output: str = ""
+    sub_events: List[Dict[str, Any]] = []
+    data: Optional[Dict[str, Any]] = None
+
+
+class SearchDone(BaseModel):
+    """Last event of BrainService.search_stream: the full search result."""
+
+    result: SearchResult
+    output: str = ""

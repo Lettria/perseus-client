@@ -1,7 +1,10 @@
 import asyncio
+import json
 import logging
 from time import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, AsyncIterator, Dict, Iterator, List, Literal, Optional, Tuple
+
+import aiohttp
 
 from .base_service import BaseService
 from .build_service import _NOT_PROVIDED
@@ -22,7 +25,9 @@ from ..models import (
     Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
+    SearchDone,
     SearchResult,
+    SearchStep,
 )
 from ..exceptions import APIException, BrainNotReadyException, PerseusException
 
@@ -42,6 +47,38 @@ def _raise_if_not_ready(e: APIException) -> None:
     raise BrainNotReadyException(
         e.status_code, e.message, headers=e.headers, retry_after=retry_after
     ) from e
+
+
+async def _sse_events(
+    response: aiohttp.ClientResponse,
+) -> AsyncIterator[Tuple[str, str]]:
+    """Yield (event, data) for each complete SSE event (blank-line terminated).
+    Reads raw chunks, not lines: the done line can exceed aiohttp's 128 KiB line limit."""
+    buffer = bytearray()
+    event = "message"
+    data: List[str] = []
+    async for chunk in response.content.iter_any():
+        buffer += chunk
+        if b"\n" not in chunk:
+            continue  # no new complete line
+        *lines, buffer = buffer.split(b"\n")
+        for raw in lines:
+            line = raw.rstrip(b"\r").decode("utf-8")
+            if not line:  # blank line ends the event
+                if data:
+                    yield event, "\n".join(data)
+                event, data = "message", []
+                continue
+            if line.startswith(":"):  # comment / keep-alive
+                continue
+            field, _, value = line.partition(":")
+            if value.startswith(" "):
+                value = value[1:]
+            if field == "event":
+                event = value
+            elif field == "data":
+                data.append(value)
+    # An event left without its blank line at stream end is incomplete: ignored.
 
 
 class BrainService(BaseService):
@@ -243,6 +280,31 @@ class BrainService(BaseService):
         return self._loop.run_until_complete(
             self.cypher_async(brain_id, query, params, limit)
         )
+
+    def search_stream(
+        self,
+        brain_id: str,
+        query: str,
+        config: RetrievalConfig | Dict[str, Any] | None = None,
+    ) -> Iterator[SearchStep | SearchDone]:
+        """Search a brain and stream its progress. Yields SearchStep events (step keys are free
+        strings, do not rely on a fixed list), then one SearchDone holding the SearchResult.
+        An error event raises PerseusException. Each call is independent (stateless, no chat
+        history). config works as in search. Lazy: the request is sent on the first iteration,
+        so ValidationError and BrainNotReadyException are raised there. A stream longer than
+        the session timeout (300 s) raises asyncio.TimeoutError."""
+        agen = self.search_stream_async(brain_id, query, config)
+        try:
+            while True:
+                try:
+                    item = self._loop.run_until_complete(agen.__anext__())
+                except StopAsyncIteration:
+                    return
+                yield item
+        finally:
+            # Early break/close: close the async generator so the HTTP response is released.
+            if not self._loop.is_closed():
+                self._loop.run_until_complete(agen.aclose())
 
     async def create_async(
         self,
@@ -590,3 +652,57 @@ class BrainService(BaseService):
             _raise_if_not_ready(e)
             raise
         return CypherResult.model_validate(response)
+
+    async def search_stream_async(
+        self,
+        brain_id: str,
+        query: str,
+        config: RetrievalConfig | Dict[str, Any] | None = None,
+    ) -> AsyncIterator[SearchStep | SearchDone]:
+        """Search a brain and stream its progress. Yields SearchStep events (step keys are free
+        strings, do not rely on a fixed list), then one SearchDone holding the SearchResult.
+        An error event raises PerseusException. Each call is independent (stateless, no chat
+        history). config works as in search. Lazy: the request is sent on the first iteration,
+        so ValidationError and BrainNotReadyException are raised there. A stream longer than
+        the session timeout (300 s) raises asyncio.TimeoutError."""
+        body: Dict[str, Any] = {"query": query}
+        if config is not None:
+            if isinstance(config, dict):
+                config = RetrievalConfig.model_validate(config)
+            # exclude_none: a null would override the brain's saved value
+            dumped = config.model_dump(exclude_none=True, mode="json")
+            if dumped:
+                body["config"] = dumped
+        try:
+            # shortcut: aiohttp's default ClientTimeout(total=300) of the session applies, raise it if searches run longer.
+            async with self._stream(
+                "POST",
+                f"/api/v0/brain/{brain_id}/retrieval/retrieve/stream",
+                json=body,
+                headers={"Accept": "text/event-stream"},
+            ) as response:
+                async for event, data in _sse_events(response):
+                    if event == "step":
+                        yield SearchStep.model_validate(json.loads(data))
+                    elif event == "done":
+                        payload = json.loads(data)
+                        yield SearchDone(
+                            output=payload.get("output") or "",
+                            result=SearchResult.model_validate(payload["result"]),
+                        )
+                        return
+                    elif event == "error":
+                        try:
+                            error: Any = json.loads(data)
+                        except ValueError:
+                            error = data
+                        detail = (
+                            error.get("detail") if isinstance(error, dict) else None
+                        )
+                        raise PerseusException(detail or str(error))
+                    # other event names: ignored
+        except APIException as e:
+            # Only HTTP errors before the stream starts can be a not-ready 409.
+            _raise_if_not_ready(e)
+            raise
+        raise PerseusException("stream ended without done")

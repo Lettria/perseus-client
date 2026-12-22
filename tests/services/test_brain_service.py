@@ -1,6 +1,7 @@
 import asyncio
 import itertools
-from unittest.mock import AsyncMock, patch
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
@@ -28,7 +29,9 @@ from perseus_client.models import (
     Nl2CypherConfig,
     RetrievalConfig,
     RetrievalConfigResponse,
+    SearchDone,
     SearchResult,
+    SearchStep,
 )
 from perseus_client.services.brain_service import BrainService
 
@@ -85,6 +88,34 @@ _SEARCH_PAYLOAD = {
 _ASK_PAYLOAD = {"cypher": ["MATCH (n) RETURN n"], "results": [[{"location": "forest", "description": "beautiful"}]]}
 _CYPHER_PAYLOAD = {"columns": ["n"], "rows": [{"n": 14}], "truncated": False, "graph": {"nodes": [], "relationships": []}}
 _RETRIEVAL_BASE = "/api/v0/brain/b1/retrieval"
+_STEP_EMBED = {"key": "embed_query", "title": "Embedding query", "output": "Embedded query into a 1024-dim vector.",
+               "sub_events": [], "data": {"dimensions": 1024}, "result": None}
+_STEP_NL2CYPHER = {"key": "nl2cypher", "title": "Generating Cypher", "output": "Generated 1 Cypher query; 1 total rows returned.",
+                   "sub_events": [{"title": "Query 1", "output": "MATCH (n:Fox) RETURN n"}],
+                   "data": {"generated_cypher": ["MATCH (n:Fox) RETURN n"], "results": [[{"id": "x"}]]}, "result": None}
+_DONE = {"key": "done", "title": "Done", "output": "Retrieval complete.", "sub_events": [], "data": None,
+         "result": {**_SEARCH_PAYLOAD, "targets": [{"node": {"id": "x"}, "relevance": 0.9, "matches": []}]}}
+
+
+def _sse(event: str, payload: dict | str) -> bytes:
+    data = payload if isinstance(payload, str) else json.dumps(payload)
+    return f"event: {event}\ndata: {data}\n\n".encode()
+
+
+def _set_stream(mock_session, chunks: list[bytes]) -> AsyncMock:
+    """200 streamed response yielding chunks; returns the request context (for __aexit__ checks)."""
+    async def gen():
+        for chunk in chunks:
+            yield chunk
+
+    resp = mock_session.request.return_value.__aenter__.return_value
+    resp.status = 200
+    resp.content = MagicMock()
+    resp.content.iter_any.return_value = gen()
+    return mock_session.request.return_value
+
+
+_FULL = [_sse("step", _STEP_EMBED), _sse("step", _STEP_NL2CYPHER), _sse("done", _DONE)]
 
 
 def _metrics(range_: str = "1h") -> dict:
@@ -1069,3 +1100,196 @@ async def test_retrieval_errors_pass_through(
 
 def test_api_exception_headers_default() -> None:
     assert APIException(500, "x").headers is None
+
+
+@pytest.mark.asyncio
+async def test_search_stream_steps_then_done(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_stream(mock_aiohttp_session_instance, _FULL)
+    request = mock_aiohttp_session_instance.request
+    items = [i async for i in client.brain.search_stream_async("b1", "q")]
+
+    assert [type(i) for i in items] == [SearchStep, SearchStep, SearchDone]
+    assert [i.key for i in items[:2]] == ["embed_query", "nl2cypher"]
+    assert items[0].data == {"dimensions": 1024}
+    assert items[1].sub_events[0]["title"] == "Query 1"
+    assert items[1].data["results"] == [[{"id": "x"}]]
+    assert items[2].output == "Retrieval complete."
+    assert isinstance(items[2].result, SearchResult)
+    assert items[2].result.nodes[0].label == "Fox"
+    assert items[2].result.targets[0].relevance == 0.9
+    request.assert_called_once_with(
+        "POST",
+        f"{client.api_host}{_RETRIEVAL_BASE}/retrieve/stream",
+        json={"query": "q"},
+        headers={"Accept": "text/event-stream"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_stream_config_body(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_stream(mock_aiohttp_session_instance, _FULL)
+    [i async for i in client.brain.search_stream_async(
+        "b1", "q", RetrievalConfig(max_hops=2, use_nodes=None)
+    )]
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {
+        "query": "q",
+        "config": {"max_hops": 2},
+    }
+
+    _set_stream(mock_aiohttp_session_instance, _FULL)
+    [i async for i in client.brain.search_stream_async("b1", "q", RetrievalConfig())]
+    assert mock_aiohttp_session_instance.request.call_args.kwargs["json"] == {"query": "q"}
+
+
+@pytest.mark.asyncio
+async def test_search_stream_error_event(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_stream(
+        mock_aiohttp_session_instance,
+        [_sse("step", _STEP_EMBED), _sse("error", {"detail": "engine down"})],
+    )
+    items = []
+    with pytest.raises(PerseusException) as exc_info:
+        async for item in client.brain.search_stream_async("b1", "q"):
+            items.append(item)
+
+    assert str(exc_info.value) == "engine down"
+    assert not isinstance(exc_info.value, APIException)
+    assert len(items) == 1
+
+
+@pytest.mark.asyncio
+async def test_search_stream_error_not_json(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_stream(mock_aiohttp_session_instance, [b"event: error\ndata: boom\n\n"])
+    with pytest.raises(PerseusException) as exc_info:
+        [i async for i in client.brain.search_stream_async("b1", "q")]
+    assert str(exc_info.value) == "boom"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"])
+@pytest.mark.parametrize("size", [1, 7, 100000])
+async def test_search_stream_split_chunks(
+    client: PerseusClient, mock_aiohttp_session_instance, eol: bytes, size: int
+) -> None:
+    raw = b"".join(_FULL).replace(b"\n", eol)
+    chunks = [raw[i:i + size] for i in range(0, len(raw), size)]
+    _set_stream(mock_aiohttp_session_instance, chunks)
+
+    items = [i async for i in client.brain.search_stream_async("b1", "q")]
+
+    assert [type(i) for i in items] == [SearchStep, SearchStep, SearchDone]
+    assert [i.key for i in items[:2]] == ["embed_query", "nl2cypher"]
+    assert items[2].result.nodes[0].label == "Fox"
+
+
+@pytest.mark.asyncio
+async def test_search_stream_ignores_comments_unknown_and_joins_data(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_stream(
+        mock_aiohttp_session_instance,
+        [
+            b": keep-alive\n\n",
+            b"retry: 1000\n\n",
+            b"event: ping\ndata: {}\n\n",
+            b'event: step\ndata: {"key": "a",\ndata: "title": "T"}\n\n',
+            _sse("done", _DONE),
+        ],
+    )
+    items = [i async for i in client.brain.search_stream_async("b1", "q")]
+
+    assert len(items) == 2
+    assert items[0].key == "a"
+    assert items[0].title == "T"
+    assert isinstance(items[1], SearchDone)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [_sse("step", _STEP_EMBED)],
+        [_sse("step", _STEP_EMBED), _sse("done", _DONE)[:-1]],
+    ],
+)
+async def test_search_stream_ends_without_done(
+    client: PerseusClient, mock_aiohttp_session_instance, chunks: list[bytes]
+) -> None:
+    _set_stream(mock_aiohttp_session_instance, chunks)
+    with pytest.raises(PerseusException) as exc_info:
+        [i async for i in client.brain.search_stream_async("b1", "q")]
+    assert "stream ended without done" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_search_stream_not_ready(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_error(
+        mock_aiohttp_session_instance,
+        409,
+        {"message": "The Brain is not ready (status UPDATING)."},
+        {"Retry-After": "30"},
+    )
+    agen = client.brain.search_stream_async("b1", "q")
+    mock_aiohttp_session_instance.request.assert_not_called()
+
+    with pytest.raises(BrainNotReadyException) as exc_info:
+        await agen.__anext__()
+    assert exc_info.value.retry_after == 30
+    assert exc_info.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_search_stream_other_409_stays_api_exception(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_error(
+        mock_aiohttp_session_instance,
+        409,
+        {"message": "This Brain has not been indexed yet."},
+    )
+    agen = client.brain.search_stream_async("b1", "q")
+    with pytest.raises(APIException) as exc_info:
+        await agen.__anext__()
+    assert not isinstance(exc_info.value, BrainNotReadyException)
+
+
+def test_search_stream_sync_wrapper(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    _set_stream(mock_aiohttp_session_instance, _FULL)
+    loop = asyncio.new_event_loop()  # real loop, the fixture's mock cannot run the stream
+    client.brain._loop = loop
+
+    try:
+        items = list(client.brain.search_stream("b1", "q"))
+    finally:
+        loop.close()
+    assert len(items) == 3
+    assert isinstance(items[-1], SearchDone)
+
+
+def test_search_stream_sync_early_close(
+    client: PerseusClient, mock_aiohttp_session_instance
+) -> None:
+    ctx = _set_stream(mock_aiohttp_session_instance, _FULL)
+    loop = asyncio.new_event_loop()
+    client.brain._loop = loop
+
+    try:
+        gen = client.brain.search_stream("b1", "q")
+        first = next(gen)
+        gen.close()
+    finally:
+        loop.close()
+    assert isinstance(first, SearchStep)
+    ctx.__aexit__.assert_awaited()
