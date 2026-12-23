@@ -346,12 +346,112 @@ Merges multiple `KnowledgeGraph` objects into a single one based on a linking ke
 
 To know where each entity went, use the service directly: `InterlinkService().interlink_with_lineage(kbs, ...)` takes the same parameters and returns an `InterlinkResult` with the merged `graph` and `redirects`, one dictionary per input graph, from each entity's URI to its URI in the merged graph (the same one when it was not merged), and `relation_graphs`, the indexes of the input graphs that state each relation of the merged graph.
 
+### `client.brain`
+
+A Brain is a hosted knowledge graph built from text-to-graph jobs. You attach jobs to it, then query it in natural language (`search`, `ask`) or Cypher (`cypher`). Brains need a paid plan.
+
+```python
+from perseus_client import PerseusClient
+
+with PerseusClient() as client:
+    brain = client.brain.create("my-brain", "XS")  # takes several minutes
+    client.brain.wait_until_ready(brain.id)
+
+    client.brain.update_jobs(brain.id, add=["job-id"])
+    client.brain.wait_for_sync(brain.id)
+
+    result = client.brain.search(brain.id, "Who founded the company?")
+    print(len(result.nodes), "nodes")
+
+    client.brain.stop(brain.id)  # stop a brain you are not using
+    client.brain.start(brain.id)
+    client.brain.wait_until_ready(brain.id)
+
+    client.brain.delete(brain.id)  # the brain costs money until deleted
+    client.brain.wait_until_deleted(brain.id)
+```
+
+| Method | Description |
+| --- | --- |
+| `create(name, size, workspace_id=None)` | Create a brain. Returns a `Brain`. |
+| `find(name=None, statuses=None, sizes=None, ids=None, ...)` | List brains with filters and paging. Returns a `BrainFindResult`. |
+| `get_status(id)` | Brain status, stack status and the status of each job. |
+| `update(id, name=..., description=..., instructions=...)` | Update the name, description or instructions. |
+| `delete(id)` / `wait_until_deleted(id)` | Delete a brain, then wait until it is gone. |
+| `wait_until_ready(id)` | Wait until the brain is READY. Returns the `Brain`. |
+| `upgrade(id)` | Upgrade to the latest version. It can rebuild the brain, and answers 409 when the brain is busy. Returns `outcome`: `started`, `rebuilding` or `unchanged`. Does not wait. |
+| `stop(id)` / `start(id)` / `wait_until_stopped(id)` | Stop or start a brain. Stopped brains do not serve retrieval. |
+| `get_metrics(id, range=BrainMetricsRange.HOUR)` | CPU and memory per container (neo4j, qdrant, retrieval). Raises `APIException` 502 when the metrics can't be read. |
+| `list_jobs(id)` | Jobs attached to the brain, with `job_id`, `status` and `source`. |
+| `attach_job(id, job_id)` / `detach_job(id, job_id)` | Attach or detach one job. |
+| `update_jobs(id, add=None, remove=None, follow=None, unfollow=None)` | Attach, detach, follow or unfollow jobs in one call. |
+| `wait_for_sync(id)` | Wait until the attached jobs are synced. Returns the `BrainStatusResponse`. |
+| `get_retrieval_config(id)` / `set_retrieval_config(id, config)` / `reset_retrieval_config(id)` | Read, save or reset the retrieval config (`max_hops` 0..3, `max_seed_nodes` 1..100). |
+| `get_graph_settings(id)` / `set_graph_settings(id, settings)` | Read or save the graph settings. Saving rebuilds the brain. |
+| `search(id, query, config=None)` | Natural language search. Returns the matching nodes and relationships. |
+| `search_stream(id, query, config=None)` | Same search, streamed as steps, then the result. |
+| `ask(id, query, mode="freeform", config=None)` | Ask a question. Returns the Cypher queries used and their results. |
+| `cypher(id, query, params=None, limit=None)` | Run a read-only Cypher query. Returns `columns`, `rows` and `truncated`. |
+
+Each method has an `_async` twin, for example `client.brain.search_async(...)`.
+
+**Errors**
+
+- Create on a plan without Brain support: `APIException` 403.
+- `set_retrieval_config`, `set_graph_settings` and `reset_retrieval_config` without edit rights: 403.
+- `search`, `ask`, `cypher` and `search_stream` while the brain is STOPPED, CREATING, UPDATING or REBUILDING: `BrainNotReadyException` (409). Its `retry_after` gives the suggested wait in seconds, or `None`.
+- Retrieval on a graph that is not indexed yet: 409.
+- `stop` when the brain is not READY or a sync is running: 409. `start` when the brain is not STOPPED: 409.
+
+**Graph settings**
+
+Saving graph settings rebuilds the brain. The rebuild takes a few minutes, and retrieval is unavailable until it finishes. The status can read READY right after saving, so poll until `rebuilding` is `False` and the status is READY:
+
+```python
+import time
+
+from perseus_client import BrainStatus, PerseusClient
+
+
+def wait_for_rebuild(client: PerseusClient, brain_id: str, timeout: int = 1800) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        time.sleep(10)
+        rebuilding = client.brain.get_graph_settings(brain_id).rebuilding
+        status = client.brain.get_status(brain_id).brain.status
+        if status == BrainStatus.FAILED:
+            raise RuntimeError(f"Brain {brain_id} rebuild failed")
+        if not rebuilding and status == BrainStatus.READY:
+            return
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Brain {brain_id} still rebuilding after {timeout} s")
+```
+
+Only the fields you set change. When `merge` is set, the SDK sends the whole merge object, so it reads the current settings first.
+
+**Retrieval config**
+
+`search`, `search_stream` and `ask` accept a `config=` argument that overrides the saved retrieval config for that call only:
+
+```python
+client.brain.set_retrieval_config(brain.id, {"max_hops": 2, "max_seed_nodes": 20})
+client.brain.search(brain.id, "Who founded the company?", config={"max_hops": 1})
+client.brain.reset_retrieval_config(brain.id)
+```
+
+Retrieval is stateless: no chat history is sent between calls.
+
+**Cost and time**
+
+Create takes several minutes, stop about 1 minute, start about 3 minutes, and a rebuild a few minutes. Stop a brain you are not using, and delete it when you are done.
+
 ## 📂 Examples
 
 For more detailed examples, check out the [`examples/`](./examples/) directory. Each example has its own README with instructions.
 
 ### Simple Examples
 
+- **[Brain](./examples/simple/brain/)**: Create a Brain from your graphs, attach jobs, search it, then delete it, one script per step.
 - **[Build Graph](./examples/simple/build-graph/)**: Build a knowledge graph from a text file.
 - **[Delete Operations](./examples/simple/delete-operations/)**: Delete files and ontologies.
 - **[Entity Linked Graph](./examples/simple/entity-linked-graph/)**: Interlink multiple graphs into a unified structure.

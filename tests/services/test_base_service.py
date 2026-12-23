@@ -118,3 +118,44 @@ async def test_request_success(base_service, mock_session):
     result = await base_service._request("GET", "/api/v0/status")
 
     assert result == {"data": "success"}
+
+
+@pytest.mark.asyncio
+async def test_stream_success_yields_response(base_service, mock_session):
+    """Test _stream yields the open 2xx response and closes it on exit."""
+    mock_response = create_mock_response(200)
+    mock_session.request = MagicMock(return_value=mock_response)
+
+    async with base_service._stream("POST", "/x") as resp:
+        assert resp is mock_response
+
+    mock_session.request.assert_called_once_with("POST", "https://api.example.com/x")
+    mock_response.__aexit__.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stream_error_raises_api_exception(base_service, mock_session):
+    """Test _stream raises APIException for a non-2xx response."""
+    mock_response = create_mock_response(401, json_data={"message": "Invalid API key"})
+    mock_response.headers = {"X": "1"}
+    mock_session.request = MagicMock(return_value=mock_response)
+
+    with pytest.raises(APIException) as exc_info:
+        async with base_service._stream("POST", "/x"):
+            pass
+
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.message == "Invalid API key"
+    assert exc_info.value.headers == {"X": "1"}
+
+
+@pytest.mark.asyncio
+async def test_stream_client_error(base_service, mock_session):
+    """Test a connection error in _stream becomes APIException with status 500."""
+    mock_session.request = MagicMock(side_effect=aiohttp.ClientConnectionError("boom"))
+
+    with pytest.raises(APIException) as exc_info:
+        async with base_service._stream("POST", "/x"):
+            pass
+
+    assert exc_info.value.status_code == 500

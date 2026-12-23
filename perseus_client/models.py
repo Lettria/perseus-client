@@ -2,12 +2,13 @@
 Data models for the Perseus client, designed for high-fidelity graph representation.
 """
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic.alias_generators import to_camel
 from datetime import datetime
 from enum import Enum
 import logging
 import os
-from typing import Optional, List, Dict, Any, Literal, TYPE_CHECKING
+from typing import Optional, List, Dict, Any, Literal, Annotated, TYPE_CHECKING
 
 logger = logging.getLogger(__name__)
 
@@ -378,3 +379,445 @@ class OntologyGenerationJob(BaseModel):
 
     job: Job
     ontology_id: str
+
+
+_BRAIN_MODEL_CONFIG = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class BrainSize(str, Enum):
+    """Enumeration for brain sizes."""
+
+    XS = "XS"
+    S = "S"
+    M = "M"
+    L = "L"
+    XL = "XL"
+
+
+class BrainStatus(str, Enum):
+    """Enumeration for brain statuses."""
+
+    CREATING = "CREATING"
+    READY = "READY"
+    UPDATING = "UPDATING"
+    REBUILDING = "REBUILDING"
+    DELETING = "DELETING"
+    FAILED = "FAILED"
+    STOPPING = "STOPPING"
+    STOPPED = "STOPPED"
+    STARTING = "STARTING"
+
+
+class BrainJobStatus(str, Enum):
+    """Enumeration for brain job statuses."""
+
+    PENDING = "PENDING"
+    INDEXING = "INDEXING"
+    INDEXED = "INDEXED"
+    REMOVING = "REMOVING"
+    FAILED = "FAILED"
+
+
+class BrainProfileEntity(BaseModel):
+    """An entity mentioned in a brain profile topic."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    type: str
+    name: str
+
+
+class BrainProfileTopic(BaseModel):
+    """A topic extracted in a brain profile."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    size: int
+    entities: List[BrainProfileEntity]
+    summary: Optional[str] = None
+
+
+class BrainProfile(BaseModel):
+    """Profile generated from the documents of a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    sync_id: Optional[str] = None
+    generated_at: datetime
+    documents: List[Any]
+    document_count: int
+    topics: List[BrainProfileTopic]
+    overview: Optional[str] = None
+
+
+class Brain(BaseModel):
+    """Represents a brain object returned by the API."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    id: str
+    name: str
+    size: BrainSize
+    status: BrainStatus
+    status_message: Optional[str] = None
+    description: Optional[str] = None
+    instructions: Optional[str] = None
+    profile: Optional[BrainProfile] = None
+    retrieval_config: Optional[Dict[str, Any]] = None
+    workspace_id: str
+    template_version: str
+    data_engine_version: Optional[str] = None
+    embedding_model: str
+    embedding_dimensions: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class BrainSummary(Brain):
+    """A brain as listed by find, with job counts and update information."""
+
+    job_counts: Dict[str, int]
+    followed_project_ids: List[str]
+    update_available: Optional[str] = None
+
+
+class BrainJobStatusEntry(BaseModel):
+    """Status of a job attached to a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    job_id: str
+    status: BrainJobStatus
+    status_message: Optional[str] = None
+
+
+class BrainStatusResponse(BaseModel):
+    """Brain with its stack status and attached job statuses."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    brain: Brain
+    stack_status: Optional[str] = None
+    jobs: List[BrainJobStatusEntry]
+
+
+class BrainJobSource(str, Enum):
+    """How a job was attached to a brain."""
+
+    USER = "USER"
+    PROJECT = "PROJECT"
+
+
+class BrainJob(BaseModel):
+    """A job attached to a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    id: str
+    brain_id: str
+    job_id: str
+    status: BrainJobStatus
+    status_message: Optional[str] = None
+    source: BrainJobSource
+    created_at: datetime
+    updated_at: datetime
+
+
+class BrainJobsResponse(BaseModel):
+    """Jobs attached to a brain, in attach order, and the followed projects."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    brain_jobs: List[BrainJob]
+    followed_project_ids: List[str]
+    batch_job_id: Optional[str] = None
+
+
+class BrainFindResult(BaseModel):
+    """Result of a brain search."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    brains: List[BrainSummary]
+    count: int
+    can_use_brains: bool
+
+
+class BrainMetricsRange(str, Enum):
+    """Time range for brain metrics."""
+
+    HOUR = "1h"
+    SIX_HOURS = "6h"
+    DAY = "24h"
+    WEEK = "7d"
+
+
+class BrainContainer(str, Enum):
+    """Container of a brain stack."""
+
+    NEO4J = "neo4j"
+    QDRANT = "qdrant"
+    RETRIEVAL = "retrieval"
+
+
+class BrainUpgradeOutcome(str, Enum):
+    """Outcome of a brain upgrade request."""
+
+    STARTED = "started"
+    REBUILDING = "rebuilding"
+    UNCHANGED = "unchanged"
+
+
+class BrainUpgradeResponse(BaseModel):
+    """Response of a brain upgrade request."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    outcome: BrainUpgradeOutcome
+
+
+class BrainMetricPoint(BaseModel):
+    """A metric sample. time is a ms epoch."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    time: int
+    value: float
+
+
+class BrainContainerSeries(BaseModel):
+    """Metric series of a container. CPU in units (1024 = 1 vCPU), memory in MiB.
+    running_tasks holds one point (1 up, 0 down) and may be empty."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    cpu_used: List[BrainMetricPoint]
+    cpu_reserved: List[BrainMetricPoint]
+    memory_used: List[BrainMetricPoint]
+    memory_reserved: List[BrainMetricPoint]
+    running_tasks: List[BrainMetricPoint]
+
+
+class BrainContainerMetrics(BaseModel):
+    """Metrics of one container of a brain."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    container: BrainContainer
+    series: BrainContainerSeries
+
+
+class BrainMetrics(BaseModel):
+    """Usage metrics of a brain. from_ and to are ms epochs."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    range: BrainMetricsRange
+    period_seconds: int
+    from_: int = Field(alias="from")
+    to: int
+    containers: List[BrainContainerMetrics]
+
+
+class Nl2CypherConfig(BaseModel):
+    """NL-to-Cypher settings. None = server default. snake_case on the wire."""
+
+    top_k_schema: Optional[int] = Field(None, ge=1, le=1000, description="Default 10.")
+    max_queries: Optional[int] = Field(None, ge=1, le=5, description="Default 3.")
+    result_limit: Optional[int] = Field(None, ge=1, le=200, description="Default 50.")
+
+
+class RetrievalConfig(BaseModel):
+    """Retrieval settings of a brain. None = server default. snake_case on the wire.
+    Bounds are checked client-side (pydantic.ValidationError)."""
+
+    use_communities: Optional[bool] = None
+    use_nodes: Optional[bool] = None
+    max_communities: Optional[int] = Field(None, ge=1, le=20, description="Default 3.")
+    max_seed_nodes: Optional[int] = Field(None, ge=1, le=100, description="Default 10.")
+    max_hops: Optional[int] = Field(None, ge=0, le=3, description="Default 1.")
+    community_score_threshold: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.4."
+    )
+    node_score_threshold: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.4."
+    )
+    community_score_drop_off_pct: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.07."
+    )
+    node_score_drop_off_pct: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0.2."
+    )
+    community_expansion_limit: Optional[int] = Field(
+        None, ge=1, le=200, description="Default 25."
+    )
+    allowed_rel_types: Optional[List[Annotated[str, Field(max_length=100)]]] = Field(
+        None, max_length=100
+    )
+    denied_rel_types: Optional[List[Annotated[str, Field(max_length=100)]]] = Field(
+        None, max_length=100
+    )
+    include_scores: Optional[bool] = Field(None, description="Default False.")
+    use_nl2cypher: Optional[bool] = Field(None, description="Default True.")
+    nl2cypher_mode: Optional[Literal["seed_nodes", "freeform"]] = Field(
+        None, description='Default "seed_nodes".'
+    )
+    nl2cypher_config: Optional[Nl2CypherConfig] = None
+    target_types: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
+        None, max_length=20
+    )
+    max_targets: Optional[int] = Field(None, ge=1, le=50, description="Default 10.")
+    target_max_hops: Optional[int] = Field(None, ge=0, le=5, description="Default 3.")
+    target_min_seed_score: Optional[float] = Field(
+        None, ge=0, le=1, description="Default 0."
+    )
+    target_distance_decay: Optional[float] = Field(
+        None, ge=0.05, le=1, description="Default 0.5."
+    )
+    target_penalize_shared: Optional[bool] = Field(None, description="Default True.")
+
+
+class RetrievalConfigResponse(BaseModel):
+    """Saved retrieval config of a brain (only overridden fields set) and the server defaults."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    saved: RetrievalConfig
+    defaults: RetrievalConfig
+
+
+_RETRIEVAL_EXTRA_CONFIG = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class SearchNode(BaseModel):
+    """Graph node returned by search. Unknown node properties are kept (extra="allow")."""
+
+    model_config = _RETRIEVAL_EXTRA_CONFIG
+
+    element_id: Optional[str] = None
+    uuid: Optional[str] = None
+    label: Optional[str] = None
+    labels: List[str] = []
+    community_id: Optional[Any] = None
+    source_files: Optional[List[Any]] = Field(None, alias="sourceFiles")
+
+
+class SearchRelationship(BaseModel):
+    """Graph relationship returned by search."""
+
+    model_config = _RETRIEVAL_EXTRA_CONFIG
+
+    element_id: Optional[str] = None
+    start_node_element_id: Optional[str] = None
+    end_node_element_id: Optional[str] = None
+    type: Optional[str] = None
+    source_files: Optional[List[Any]] = Field(None, alias="sourceFiles")
+
+
+class SearchTarget(BaseModel):
+    """Target node ranked by search (shape loosely typed)."""
+
+    model_config = _RETRIEVAL_EXTRA_CONFIG
+
+    node: Optional[Dict[str, Any]] = None
+    relevance: Optional[float] = None
+    matches: List[Dict[str, Any]] = []
+
+
+class SearchResult(BaseModel):
+    """Result of BrainService.search."""
+
+    nodes: List[SearchNode] = []
+    relationships: List[SearchRelationship] = []
+    generated_cypher: List[Any] = []
+    cypher_results: List[Any] = []
+    targets: List[SearchTarget] = []
+
+
+class AskResult(BaseModel):
+    """Result of BrainService.ask: generated Cypher queries and one result list per query."""
+
+    cypher: List[str] = []
+    results: List[List[Dict[str, Any]]] = []
+
+
+class CypherGraph(BaseModel):
+    nodes: List[Dict[str, Any]] = []
+    relationships: List[Dict[str, Any]] = []
+
+
+class CypherResult(BaseModel):
+    """Result of BrainService.cypher."""
+
+    columns: List[str] = []
+    rows: List[Dict[str, Any]] = []
+    truncated: bool = False
+    graph: CypherGraph = Field(default_factory=CypherGraph)
+
+
+class SearchStep(BaseModel):
+    """Progress event of BrainService.search_stream. key is a free string (step names are not fixed)."""
+
+    key: str
+    title: str = ""
+    output: str = ""
+    sub_events: List[Dict[str, Any]] = []
+    data: Optional[Dict[str, Any]] = None
+
+
+class SearchDone(BaseModel):
+    """Last event of BrainService.search_stream: the full search result."""
+
+    result: SearchResult
+    output: str = ""
+
+
+class MergeSettings(BaseModel):
+    """Entity merge settings of a brain graph. None = not set. camelCase on the wire.
+    Bounds are checked client-side (pydantic.ValidationError)."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    enabled: Optional[bool] = Field(None, description="Default True.")
+    scope: Optional[Literal["all", "within_graph"]] = Field(
+        None, description='Default "all".'
+    )
+    key_properties: Optional[
+        List[Annotated[str, Field(min_length=1, max_length=500)]]
+    ] = Field(
+        None,
+        min_length=1,
+        max_length=20,
+        description='Default ["http://www.w3.org/2000/01/rdf-schema#label"].',
+    )
+    immutable_properties: Optional[
+        List[Annotated[str, Field(min_length=1, max_length=500)]]
+    ] = Field(
+        None, max_length=20, description='Default ["name", "hasName", "hasFullName"].'
+    )
+    merge_properties_on_conflict: Optional[bool] = Field(
+        None, description="Default False."
+    )
+    merge_different_types: Optional[bool] = Field(None, description="Default False.")
+
+
+class GraphSettings(BaseModel):
+    """Graph settings of a brain. None = not set. camelCase on the wire.
+    Bounds are checked client-side (pydantic.ValidationError)."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    merge: Optional[MergeSettings] = None
+    source_job_ids: Optional[bool] = Field(None, description="Default False.")
+    source_files: Optional[bool] = Field(None, description="Default True.")
+
+
+class GraphSettingsResponse(BaseModel):
+    """Graph settings of a brain (every setting with its value), the server defaults, and
+    whether the brain is (or will be) rebuilt with them."""
+
+    model_config = _BRAIN_MODEL_CONFIG
+
+    settings: GraphSettings
+    defaults: GraphSettings
+    rebuilding: bool

@@ -1,5 +1,6 @@
 # ruff: noqa: F401
 from .base_service import BaseService
+from .brain_service import BrainService
 from .cql_service import CQLService
 from .falkordb_service import FalkorDBService
 from .file_service import FileService
