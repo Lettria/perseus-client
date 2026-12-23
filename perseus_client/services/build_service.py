@@ -6,6 +6,7 @@ import os
 from typing import Dict, Optional, Any, List, Union, Literal, overload
 
 from ..models import (
+    MergeScope,
     KnowledgeGraph,
     FileStatus,
     JobStatus,
@@ -541,6 +542,7 @@ class BuildService:
         interlinking_key_uris: List[str],
         immutable_properties: Optional[List[str]],
         merge_properties_on_conflict: bool,
+        merge_scope: MergeScope = "all",
     ) -> KnowledgeGraph:
         """
         Asynchronously merges multiple KnowledgeGraph objects into a single one.
@@ -554,6 +556,7 @@ class BuildService:
             interlinking_key_uris,
             immutable_properties,
             merge_properties_on_conflict,
+            merge_scope=merge_scope,
         )
 
         # Inject services into the newly created graph

@@ -1,7 +1,7 @@
 import logging
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Tuple, get_args
 
-from ..models import KnowledgeGraph, Entity
+from ..models import Entity, InterlinkResult, KnowledgeGraph, MergeScope
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,32 @@ class InterlinkService:
         immutable_properties: Optional[List[str]] = None,
         merge_properties_on_conflict: bool = False,
         merge_different_entity_types: bool = False,
+        merge_scope: MergeScope = "all",
     ) -> "KnowledgeGraph":
+        """
+        Merges multiple KnowledgeGraph objects into a single, deduplicated graph.
+        See `interlink_with_lineage`, which also tells where each entity went.
+        """
+        return self.interlink_with_lineage(
+            kbs,
+            interlinking_key_uris,
+            immutable_properties,
+            merge_properties_on_conflict,
+            merge_different_entity_types,
+            merge_scope,
+        ).graph
+
+    def interlink_with_lineage(
+        self,
+        kbs: List["KnowledgeGraph"],
+        interlinking_key_uris: List[str] = [
+            "http://www.w3.org/2000/01/rdf-schema#label"
+        ],
+        immutable_properties: Optional[List[str]] = None,
+        merge_properties_on_conflict: bool = False,
+        merge_different_entity_types: bool = False,
+        merge_scope: MergeScope = "all",
+    ) -> InterlinkResult:
         """
         Merges multiple KnowledgeGraph objects into a single, deduplicated graph,
         with an option to prevent merging if certain properties conflict.
@@ -24,17 +49,31 @@ class InterlinkService:
         Args:
             kbs: A list of KnowledgeGraph objects to merge.
             interlinking_key_uris: The URIs of the properties to use for deduplicating
-                                  entities (e.g., rdfs:label).
+                                  entities (e.g., rdfs:label). The first one an entity
+                                  has is its key; without any, its URI is.
             immutable_properties: A list of property URIs or simple names (e.g., "label")
                                   that must not conflict. If a duplicate entity has a
                                   conflicting value for one of these properties,
                                   it will not be merged. Defaults to a list of common
                                   name properties.
+            merge_properties_on_conflict: Keep every value of a property that differs
+                                  between merged entities, as a list, instead of the
+                                  first one.
+            merge_different_entity_types: Also merge entities whose types differ.
+            merge_scope: "all" merges the entities of every graph together;
+                         "within_graph" merges duplicates inside each graph only,
+                         never an entity of one graph with an entity of another.
+                         The result is a single graph either way.
         Returns:
-            A new, unified KnowledgeGraph.
+            The new, unified KnowledgeGraph, and for each input graph where each of
+            its entities went, and for each relation the graphs that state it.
         """
+        if merge_scope not in get_args(MergeScope):
+            raise ValueError(
+                f"merge_scope must be one of {get_args(MergeScope)}, not {merge_scope!r}"
+            )
         if not kbs:
-            return KnowledgeGraph()
+            return InterlinkResult(graph=KnowledgeGraph())
 
         logger.debug(f"Starting interlink process for {len(kbs)} knowledge graphs.")
         total_entities_before = sum(len(kg.entities) for kg in kbs)
@@ -96,7 +135,11 @@ class InterlinkService:
             return name
 
         merged_kg = KnowledgeGraph()
-        entity_map: Dict[str, Entity] = {}
+        # (graph index, or None when all graphs merge together; key value) -> entity
+        entity_map: Dict[Tuple[Optional[int], str], Entity] = {}
+        # For each graph, the URI in the merged graph of each of its entities.
+        redirects: List[Dict[str, str]] = [{} for _ in kbs]
+        # The same for all graphs, for a relation whose end is in another graph.
         uri_redirects: Dict[str, str] = {}
         all_entities = [entity for kg in kbs for entity in kg.entities]
         for kg in kbs:
@@ -116,8 +159,10 @@ class InterlinkService:
             )
         logger.debug(f"kbs: {kbs}")
         # 1. Iterate through all entities to identify duplicates and merge them
-        for kg in kbs:
+        for index, kg in enumerate(kbs):
+            scope = index if merge_scope == "within_graph" else None
             for entity in kg.entities:
+                redirects[index].setdefault(entity.uri, entity.uri)
                 key_value = None
                 for key_uri in interlinking_key_uris:
                     if key_uri in entity.properties:
@@ -126,8 +171,8 @@ class InterlinkService:
 
                 if key_value is None:
                     key_value = entity.uri
-                if key_value in entity_map:
-                    existing_entity = entity_map[key_value]
+                if (scope, key_value) in entity_map:
+                    existing_entity = entity_map[(scope, key_value)]
 
                     # New logic: Check if entity types are compatible for merging
                     if not merge_different_entity_types and existing_entity.types and entity.types:
@@ -172,6 +217,7 @@ class InterlinkService:
                         f"Merging entity '{entity.uri}' into existing entity '{existing_entity.uri}' based on key '{key_value}'."
                     )
                     uri_redirects[entity.uri] = existing_entity.uri
+                    redirects[index][entity.uri] = existing_entity.uri
 
                     # Merge properties, combining values into a list on conflict
                     if merge_properties_on_conflict:
@@ -214,21 +260,31 @@ class InterlinkService:
                 else:
                     # Deep copy the entity to avoid mutating the input graphs
                     entity_copy = entity.model_copy(deep=True)
-                    entity_map[key_value] = entity_copy
+                    entity_map[(scope, key_value)] = entity_copy
                     merged_kg.entities.append(entity_copy)
 
         # 2. Iterate through all relations and relink them
-        for kg in kbs:
-            for relation in kg.relations:
-                source_uri = uri_redirects.get(relation.source_uri, relation.source_uri)
-                target_uri = uri_redirects.get(relation.target_uri, relation.target_uri)
+        def _redirect(uri: str, index: int) -> str:
+            # Within a graph, its own entities first: another graph may hold the
+            # same URI and have merged it elsewhere.
+            if merge_scope == "within_graph" and uri in redirects[index]:
+                return redirects[index][uri]
+            return uri_redirects.get(uri, uri)
 
-                if not any(
-                    r.source_uri == source_uri
-                    and r.target_uri == target_uri
-                    and r.predicate == relation.predicate
-                    for r in merged_kg.relations
-                ):
+        # (source, predicate, target) -> the input graphs that state it, in
+        # the order of merged_kg.relations.
+        relation_graphs: Dict[Tuple[str, str, str], List[int]] = {}
+        for index, kg in enumerate(kbs):
+            for relation in kg.relations:
+                source_uri = _redirect(relation.source_uri, index)
+                target_uri = _redirect(relation.target_uri, index)
+
+                relation_key = (source_uri, relation.predicate, target_uri)
+                if relation_key in relation_graphs:
+                    if index not in relation_graphs[relation_key]:
+                        relation_graphs[relation_key].append(index)
+                else:
+                    relation_graphs[relation_key] = [index]
                     updated_relation = relation.model_copy()
                     updated_relation.source_uri = source_uri
                     updated_relation.target_uri = target_uri
@@ -237,4 +293,8 @@ class InterlinkService:
         logger.info(
             f"Interlink process complete. Merged graph has {len(merged_kg.entities)} entities and {len(merged_kg.relations)} relations."
         )
-        return merged_kg
+        return InterlinkResult(
+            graph=merged_kg,
+            redirects=redirects,
+            relation_graphs=list(relation_graphs.values()),
+        )

@@ -17,6 +17,7 @@ from .services.interlink_service import InterlinkService
 from .services.rdflib_service import RDFLibService
 from .config import Settings
 from .models import (
+    MergeScope,
     File,
     Job,
     JobStatus,
@@ -564,6 +565,7 @@ class PerseusClient:
         ],
         immutable_properties: Optional[List[str]] = None,
         merge_properties_on_conflict: bool = False,
+        merge_scope: MergeScope = "all",
     ) -> KnowledgeGraph:
         """
         Synchronously merges multiple KnowledgeGraph objects into a single one.
@@ -578,6 +580,7 @@ class PerseusClient:
                     interlinking_key_uris,
                     immutable_properties,
                     merge_properties_on_conflict,
+                    merge_scope=merge_scope,
                 )
             )
         finally:
@@ -592,6 +595,7 @@ class PerseusClient:
         ],
         immutable_properties: Optional[List[str]] = None,
         merge_properties_on_conflict: bool = False,
+        merge_scope: MergeScope = "all",
     ) -> KnowledgeGraph:
         """
         Asynchronously merges multiple KnowledgeGraph objects into a single one.
@@ -605,4 +609,5 @@ class PerseusClient:
             interlinking_key_uris=interlinking_key_uris,
             immutable_properties=immutable_properties,
             merge_properties_on_conflict=merge_properties_on_conflict,
+            merge_scope=merge_scope,
         )
