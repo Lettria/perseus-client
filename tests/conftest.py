@@ -24,13 +24,18 @@ def pytest_collection_modifyitems(config, items):
     """
     Skips the tests marked `spanner` when SPANNER_EMULATOR_HOST isn't set:
     they need a running Spanner emulator.
+    Skips the tests marked `staging` unless PERSEUS_BRAIN_SMOKE=1: they create
+    real brains on staging.
     """
-    if os.environ.get("SPANNER_EMULATOR_HOST"):
-        return
     skip_spanner = pytest.mark.skip(reason="SPANNER_EMULATOR_HOST isn't set")
+    skip_staging = pytest.mark.skip(reason="PERSEUS_BRAIN_SMOKE isn't 1")
+    run_spanner = bool(os.environ.get("SPANNER_EMULATOR_HOST"))
+    run_staging = os.environ.get("PERSEUS_BRAIN_SMOKE") == "1"
     for item in items:
-        if "spanner" in item.keywords:
+        if "spanner" in item.keywords and not run_spanner:
             item.add_marker(skip_spanner)
+        if "staging" in item.keywords and not run_staging:
+            item.add_marker(skip_staging)
 
 @pytest.fixture
 def mock_token():
