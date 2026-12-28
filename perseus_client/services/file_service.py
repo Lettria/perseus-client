@@ -147,9 +147,7 @@ class FileService(BaseService):
             # If there is an upload_url, it means the file is new and needs to be uploaded.
             if upload_url:
                 logger.debug(f"File created with ID: {file_obj.id}. Now uploading content to pre-signed URL.")
-                async with self._transfer() as s3_session:
-                    async with s3_session.put(upload_url, data=file_content) as resp:
-                        resp.raise_for_status()
+                await self._upload_presigned(upload_url, file_content)
                 logger.debug(f"Successfully uploaded content for file: {file_obj.id}")
             else:
                 # This case is logged by the 409 handling below.

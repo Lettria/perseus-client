@@ -118,3 +118,57 @@ async def test_request_success(base_service, mock_session):
     result = await base_service._request("GET", "/api/v0/status")
 
     assert result == {"data": "success"}
+
+
+@pytest.mark.parametrize(
+    "upload_url, expected",
+    [
+        # S3 SigV4 presigned URL: no extra header.
+        (
+            "https://bucket.s3.eu-west-3.amazonaws.com/files/a.txt"
+            "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc&X-Amz-Expires=3600",
+            {},
+        ),
+        # MinIO / S3-compatible, or a test URL without query string.
+        ("http://s3.test/upload", {}),
+        # Azure Blob SAS URL: Put Blob needs the blob type.
+        (
+            "https://stperseus.blob.core.windows.net/files/a.ttl"
+            "?sv=2026-06-06&st=2026-12-17T12%3A10%3A22Z&se=2026-12-17T13%3A10%3A22Z"
+            "&sr=b&sp=cw&sig=abc%3D",
+            {"x-ms-blob-type": "BlockBlob"},
+        ),
+        # Azurite or a custom domain in front of Azure Blob: detected by the SAS parameters.
+        (
+            "http://127.0.0.1:10000/devstoreaccount1/files/a.ttl?sv=2026-06-06&sr=b&sp=cw&sig=abc",
+            {"x-ms-blob-type": "BlockBlob"},
+        ),
+    ],
+)
+def test_presigned_upload_headers(upload_url, expected):
+    assert BaseService._presigned_upload_headers(upload_url) == expected
+
+
+@pytest.mark.asyncio
+async def test_upload_presigned_sends_azure_header(mock_session):
+    upload_url = "https://st.blob.core.windows.net/files/a.ttl?sv=2026-06-06&sr=b&sig=abc"
+    response = MagicMock()
+    response.raise_for_status = MagicMock()
+    put_cm = MagicMock()
+    put_cm.__aenter__ = AsyncMock(return_value=response)
+    put_cm.__aexit__ = AsyncMock(return_value=False)
+    transfer_session = MagicMock()
+    transfer_session.put = MagicMock(return_value=put_cm)
+
+    service = BaseService(
+        session=mock_session,
+        api_host="https://api.example.com",
+        loop=asyncio.get_running_loop(),
+        transfer_session=transfer_session,
+    )
+    await service._upload_presigned(upload_url, b"content")
+
+    transfer_session.put.assert_called_once_with(
+        upload_url, data=b"content", headers={"x-ms-blob-type": "BlockBlob"}
+    )
+    response.raise_for_status.assert_called_once()

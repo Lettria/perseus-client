@@ -161,11 +161,7 @@ class OntologyService(BaseService):
 
             if upload_url:
                 logger.debug(f"Ontology created with ID: {ontology_obj.id}. Now uploading content to pre-signed URL.")
-                async with self._transfer() as s3_session:
-                    async with s3_session.put(
-                        upload_url, data=ontology_content
-                    ) as resp:
-                        resp.raise_for_status()
+                await self._upload_presigned(upload_url, ontology_content)
                 logger.debug(f"Successfully uploaded content for ontology: {ontology_obj.id}")
 
         except APIException as e:
