@@ -22,13 +22,19 @@ class RDFLibService:
                 g.add((subject, RDF.type, URIRef(type_uri)))
             for pred_uri, literal_val in entity.properties.items():
                 predicate = URIRef(pred_uri)
-                obj = Literal(
-                    literal_val.value,
-                    datatype=URIRef(literal_val.datatype)
-                    if literal_val.datatype
-                    else None,
+                values = (
+                    literal_val.value
+                    if isinstance(literal_val.value, list)
+                    else [literal_val.value]
                 )
-                g.add((subject, predicate, obj))
+                for value in values:
+                    obj = Literal(
+                        value,
+                        datatype=URIRef(literal_val.datatype)
+                        if literal_val.datatype
+                        else None,
+                    )
+                    g.add((subject, predicate, obj))
 
         # Add relations
         for relation in kg.relations:

@@ -58,3 +58,19 @@ def test_save_ttl(ttl_service):
         ttl_service.save_ttl(kg, file_path)
         mocked_file.assert_called_once_with(file_path, "w", encoding="utf-8")
         mocked_file().write.assert_called_once_with(ttl_service.to_ttl(kg))
+
+
+def test_parse_ttl_keeps_every_value_of_a_repeated_property():
+    ttl_content = """
+@prefix ex: <http://example.org/data/> .
+@prefix dbo: <http://dbpedia.org/ontology/> .
+ex:fox a dbo:Animal ;
+    dbo:quality "quick", "brown" .
+"""
+    service = TTLService()
+    kg = service.parse_ttl_to_knowledge_graph(ttl_content)
+    fox = next(e for e in kg.entities if e.uri == "http://example.org/data/fox")
+    qualities = fox.properties["http://dbpedia.org/ontology/quality"].value
+    assert sorted(qualities) == ["brown", "quick"]
+    out = service.to_ttl(kg)
+    assert '"quick"' in out and '"brown"' in out
