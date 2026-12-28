@@ -1,6 +1,7 @@
 import os
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional, List
+from urllib.parse import parse_qs, urlparse
 from collections.abc import Coroutine
 import aiohttp
 import certifi
@@ -40,6 +41,32 @@ class BaseService:
         connector = aiohttp.TCPConnector(ssl=ssl_context)
         async with aiohttp.ClientSession(connector=connector) as session:
             yield session
+
+    @staticmethod
+    def _presigned_upload_headers(upload_url: str) -> dict[str, str]:
+        """
+        Headers required by the storage behind a presigned upload URL.
+
+        S3 presigned URLs carry everything in the query string. Azure Blob SAS URLs
+        (`sv` and `sig` query parameters) also need `x-ms-blob-type`, or Put Blob
+        answers 400 "An HTTP header that's mandatory for this request is not specified".
+        """
+        query = parse_qs(urlparse(upload_url).query)
+        if "sv" in query and "sig" in query:
+            return {"x-ms-blob-type": "BlockBlob"}
+        return {}
+
+    async def _upload_presigned(self, upload_url: str, content: bytes) -> None:
+        """
+        Uploads content to a presigned URL from the API (S3 or Azure Blob Storage).
+        """
+        async with self._transfer() as session:
+            async with session.put(
+                upload_url,
+                data=content,
+                headers=self._presigned_upload_headers(upload_url),
+            ) as resp:
+                resp.raise_for_status()
 
     async def _request(
         self,

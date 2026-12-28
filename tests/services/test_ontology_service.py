@@ -51,7 +51,7 @@ async def test_upload_ontology(client: PerseusClient, tmp_path, mock_aiohttp_ses
             f"{client.api_host}/api/v0/ontology",
             json={'name': 'ontology.ttl', 'sourceHash': 'c3454c88236b369ca42712f9aee0d4c4130c313d5ba8ac97903953dd535cdd36'}
         )
-        mock_s3_client_session_instance.put.assert_called_once_with("http://s3.test/upload", data=ontology_content)
+        mock_s3_client_session_instance.put.assert_called_once_with("http://s3.test/upload", data=ontology_content, headers={})
 
 @pytest.mark.asyncio
 async def test_get_ontology(client: PerseusClient, mock_aiohttp_session_instance):

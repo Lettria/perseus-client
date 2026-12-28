@@ -53,7 +53,7 @@ async def test_upload_file(client: PerseusClient, tmp_path, mock_aiohttp_session
             f"{client.api_host}/api/v0/file",
             json={'name': 'test.txt', 'sourceHash': '6ae8a75555209fd6c44157c0aed8016e763ff435a19cf186f76863140143ff72'}
         )
-        mock_s3_client_session_instance.put.assert_called_once_with("http://s3.test/upload", data=file_content)
+        mock_s3_client_session_instance.put.assert_called_once_with("http://s3.test/upload", data=file_content, headers={})
 @pytest.mark.asyncio
 async def test_get_file(client: PerseusClient, mock_aiohttp_session_instance):
     """
